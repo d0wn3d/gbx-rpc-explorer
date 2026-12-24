@@ -1,8 +1,8 @@
 global.currencyTypes = {
-	"btc": {
-		id: "btc",
+	"gbx": {
+		id: "gbx",
 		type:"native",
-		name:"BTC",
+		name:"GBX",
 		multiplier:1,
 		default:true,
 		decimalPlaces:8
@@ -41,7 +41,6 @@ global.currencyTypes = {
 };
 
 global.currencySymbols = {
-	"btc": "₿",
 	"usd": "$",
 	"eur": "€",
 	"gbp": "£"

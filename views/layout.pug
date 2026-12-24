@@ -9,7 +9,10 @@ html(lang="en")
 		meta(name="csrf-token", content=csrfToken)
 		meta(name="viewport", content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0, shrink-to-fit=no")
 
-		meta(name="description" content="Open-source, easy-to-use, educational Bitcoin explorer whose only dependency is your Bitcoin Core node.")
+		- var siteTitle = (coinConfig.siteTitlesByNetwork && coinConfig.siteTitlesByNetwork[activeBlockchain]) || `${coinConfig.name} Explorer`;
+		- var siteDescription = "Open-source, easy-to-use GoByte (GBX) explorer whose only dependency is your GoByte Core node.";
+
+		meta(name="description" content=siteDescription)
 		
 		if (!homepage)
 			link(rel="stylesheet", href=assetUrl(`./style/highlight.min.css`), integrity=assetIntegrity("highlight.min.css"), crossorigin="anonymous")
@@ -18,19 +21,9 @@ html(lang="en")
 		+themeCss
 		
 
-		link(id="canonical" rel="canonical" href="https://bitcoinexplorer.org")
-
-		meta(property="og:title" content=(metaTitle != undefined ? metaTitle : "BitcoinExplorer.org - Open-Source Bitcoin Explorer"))
-		meta(property="og:description" content=(metaDesc != undefined ? metaDesc : "Open-source, easy-to-use, educational Bitcoin explorer whose only dependency is your Bitcoin Core node."))
-		meta(property="og:image" content="https://bitcoinexplorer.org/img/preview.png")
-
-		meta(property="twitter:card" content="summary_large_image")
-		meta(property="twitter:site" content="@BitcoinExplorer")
-		meta(property="twitter:creator" content="@BitcoinExplorer")
-		meta(property="twitter:title" content=(metaTitle != undefined ? metaTitle : "BitcoinExplorer.org"))
-		meta(property="twitter:description" content=(metaDesc != undefined ? metaDesc : "Open-source, easy-to-use, educational Bitcoin explorer whose only dependency is your Bitcoin Core node."))
-		meta(property="twitter:image:src" content=(metaImgUrl != undefined ? metaImgUrl : "https://bitcoinexplorer.org/img/preview.png"))
-		meta(property="twitter:domain" content="bitcoinexplorer.org")
+		meta(property="og:title" content=(metaTitle != undefined ? metaTitle : siteTitle))
+		meta(property="og:description" content=(metaDesc != undefined ? metaDesc : siteDescription))
+		meta(property="twitter:card" content="summary")
 
 		- var network = global.activeBlockchain || "main";
 		if (!network.endsWith("net") && network != "regtest")
@@ -40,13 +33,13 @@ html(lang="en")
 		link(rel="icon", type="image/png", sizes="32x32", href=assetUrl(`./img/network-${network}/favicon-32x32.png`))
 		link(rel="icon", type="image/png", sizes="16x16", href=assetUrl(`./img/network-${network}/favicon-16x16.png`))
 		link(rel="manifest", href=`./img/network-${network}/site.webmanifest`)
-		link(rel="mask-icon", href=`./img/network-${network}/safari-pinned-tab.svg`, color="#f7931a")
+		link(rel="mask-icon", href=`./img/network-${network}/safari-pinned-tab.svg`, color="#1D66AF")
 		link(rel="shortcut icon", href=assetUrl(`./img/network-${network}/favicon.ico`))
-		meta(name="apple-mobile-web-app-title", content="BTC Explorer")
-		meta(name="application-name", content="BTC Explorer")
-		meta(name="msapplication-TileColor", content="#022e70")
+		meta(name="apple-mobile-web-app-title", content="GBX Explorer")
+		meta(name="application-name", content="GBX Explorer")
+		meta(name="msapplication-TileColor", content="#262A42")
 		meta(name="msapplication-config", content=`./img/network-${network}/browserconfig.xml`)
-		meta(name="theme-color" content="#022e70")
+		meta(name="theme-color" content="#262A42")
 
 		include includes/debug-overrides.pug
 
@@ -63,53 +56,16 @@ html(lang="en")
 						else
 							img.header-image(src=assetUrl("./img/network-mainnet/logo.svg"), alt="logo")
 
-						if (coinConfig.siteTitlesByNetwork && coinConfig.siteTitlesByNetwork[activeBlockchain])
-							span.fw-light #{coinConfig.siteTitlesByNetwork[activeBlockchain]}
-						else
-							span.fw-light Bitcoin Explorer
+						span.fw-light #{siteTitle}
 
-				if (false && config.demoSite)
-					- var networkNameMap = {"main": "Mainnet", "test": "Testnet", "signet": "Signet"};
-					span.badge.bg-primary(title=`This is a public demo, but this tool is designed to be installed and run by all Bitcoiners...<br/><i>Don't Trust, Verify</i>!`, data-bs-toggle="tooltip", data-bs-html="true")
-						span Public Demo
-						
 				button.navbar-toggler.navbar-toggler-end(type="button", data-bs-toggle="collapse", data-bs-target="#navbarNav", aria-label="collapse navigation")
 					span.navbar-toggler-icon
 					
 				.collapse.navbar-collapse(id="navbarNav")
 					if (rpcClient)
 						ul.navbar-nav.me-auto
-							if (false)
-								li.nav-item
-									a.nav-link(href="./about")
-										span About
 
-							if (false && activeBlockchain != "main")
-								- var chainName = activeBlockchain == "test" ? "testnet" : activeBlockchain
-
-								li.nav-item
-									span.badge.bg-primary(style="margin-top: 0.75rem;", title=`Current node's chain: ${activeBlockchain}` data-bs-toggle="tooltip") #{chainName}
-
-							
-							
-						
 						ul.navbar-nav
-							if (config.demoSite && homepage)
-								li.nav-item.dropdown.me-0.me-md-2.mt-2.mt-md-0.text-center.text-md-start
-									a.nav-link.dropdown-toggle.bg-header-footer-highlight.rounded(href="javascript:void(0)", role="button", data-bs-toggle="dropdown", aria-haspopup="true", aria-expanded="false")
-										img.align-text-top.me-1(src=assetUrl(coinConfig.coinIconUrlsByNetwork[activeBlockchain]), style="width: 20px;")
-
-									div.dropdown-menu.dropdown-menu-end.shadow(aria-label="Demo Sites")
-										span.dropdown-header Public Demo Sites
-
-										- var demoSites = ["main", "test", "signet"];
-										
-										each demoSite in demoSites
-											a.dropdown-item(href=coinConfig.demoSiteUrlsByNetwork[demoSite])
-												img.align-text-top.me-2(src=assetUrl(coinConfig.coinIconUrlsByNetwork[demoSite]), style="width: 20px;")
-												
-												| #{coinConfig.siteTitlesByNetwork[demoSite].replace("Explorer", "").replace("Bitcoin", "Mainnet")}
-
 							if (config.siteTools)
 								li.nav-item.dropdown.me-0.me-md-2.mt-2.mt-md-0.text-center.text-md-start
 									a.nav-link.rounded.bg-header-footer-highlight.text-white.dropdown-toggle(href="javascript:void(0)", role="button", data-bs-toggle="dropdown", aria-haspopup="true", aria-expanded="false")
@@ -136,7 +92,7 @@ html(lang="en")
 								.dropdown-menu.dropdown-menu-end.shadow(aria-labelledby="navbarDropdown")
 									span.dropdown-header Display Currency
 
-									- var items = ["BTC", "sat"];
+									- var items = ["GBX", "sat"];
 									if (config.queryExchangeRates && global.exchangeRates)
 										- items.push("local");
 
@@ -167,10 +123,6 @@ html(lang="en")
 									hr.dropdown-divider.mt-2.mb-2
 									span.dropdown-header Theme
 
-									- var items = ["fa", "sat"];
-									if (config.queryExchangeRates && global.exchangeRates)
-										- items.push("local");
-
 									.btn-group.ms-3
 										- let themeNames = ["light", "dark", "dark-v1"];
 										- let themeIcons = ["bi-sun-fill", "bi-moon-fill", "bi-moon"];
@@ -184,22 +136,19 @@ html(lang="en")
 									hr.dropdown-divider.mt-2.mb-2
 									span.dropdown-header Display Timezone
 
-									- var items = ["fa", "sat"];
-									if (config.queryExchangeRates && global.exchangeRates)
-										- items.push("local");
-
 									.btn-group.ms-3
 										a.btn.btn-sm.px-3(href=`./changeSetting?name=uiTimezone&value=utc`, class=(userSettings.uiTimezone == "utc" ? "btn-primary" : "btn-outline-primary")) UTC
 										a.btn.btn-sm.px-3(href=`./changeSetting?name=uiTimezone&value=local`, class=(userSettings.uiTimezone == "utc" ? "btn-outline-primary" : "btn-primary")) Local
 
 									p.px-3.pt-2.small.text-muted "Local" uses your browser's default offset:
 										span#browser-tz-offset.badge.bg-light.text-dark.ms-1.border
-										i.bi-info-circle.ms-1(title="This value comes from your brower. If you wish to set a custom offset, you can do so below, in 'More settings...'", data-bs-toggle="tooltip")
+										i.bi-info-circle.ms-1(title="This value comes from your browser. If you wish to set a custom offset, you can do so below, in 'More settings...'", data-bs-toggle="tooltip")
 
 									hr.dropdown-divider.mt-2.mb-2
 
 									a.dropdown-item(href=`./user-settings`) More settings...
-									a.dropdown-item(href=`./admin/dashboard`) Admin Dashboard
+									if (!config.demoSite || authenticated)
+										a.dropdown-item(href=`./admin/dashboard`) Admin Dashboard
 
 
 							
@@ -223,7 +172,7 @@ html(lang="en")
 
 
 		div.pb-4.pt-3.pt-md-4.bg-main
-			div.container.px-2.px-sm-3.mb-large
+			div.container.px-2.px-sm-3.mb-large.overflow-x-clip
 				if (pageErrors && pageErrors.length > 0)
 					include includes/page-errors-modal.pug
 
@@ -234,7 +183,7 @@ html(lang="en")
 
 				if (userMessageMarkdown)
 					div.alert(class=(userMessageType ? `alert-${userMessageType}` : "alert-warning"), role="alert")
-						div.user-message-markdown
+						div.user-message-markdown.text-break
 							| !{markdown(userMessageMarkdown)}
 
 				if (userMessage)
@@ -248,28 +197,26 @@ html(lang="en")
 
 		footer.footer.border-top.border-primary.bg-header-footer.pt-3.pb-1.px-3.text-white(style="border-width: 5px !important;")
 			.container
-				if (!crawlerBot && global.rpcConnected)
-					.mb-4.mx-6
-						iframe(id="quoteIframe", title="A Bitcoin Quote of the Day", src="./snippet/quote/random", onload="iframeLoaded('quoteIframe');", scrolling="no", height="0", style="width: 100%;")
-
-					hr
-
-				
 				.row.mt-4.mb-6
 					.col-lg-3
 						.mb-4
 							h6 Project
 
 							.ms-2
-								a.footer-link(href="https://github.com/janoside/btc-rpc-explorer") github.com/janoside/btc-rpc-explorer
-									
+								a.footer-link(href="https://github.com/d0wn3d/gbx-rpc-explorer") github.com/d0wn3d/gbx-rpc-explorer
+
+								br
+								span.small Based on 
+									a.footer-link(href="https://github.com/janoside/btc-rpc-explorer") btc-rpc-explorer
+									span  by janoside
+
 								if (global.sourcecodeProjectMetadata)
 									div.mt-2
-										a.btn.btn-primary.btn-sm.me-3.mb-1.text-decoration-none(href="https://github.com/janoside/btc-rpc-explorer")
+										a.btn.btn-primary.btn-sm.me-3.mb-1.text-decoration-none(href="https://github.com/d0wn3d/gbx-rpc-explorer")
 											i.bi-star-fill.text-warning.me-2
 											span.badge.bg-white.text-dark #{global.sourcecodeProjectMetadata.stargazers_count}
 
-										a.btn.btn-primary.btn-sm.me-3.mb-1.text-decoration-none(href="https://github.com/janoside/btc-rpc-explorer/fork")
+										a.btn.btn-primary.btn-sm.me-3.mb-1.text-decoration-none(href="https://github.com/d0wn3d/gbx-rpc-explorer/fork")
 											i.bi-bezier2.me-2
 											span.badge.bg-white.text-dark #{global.sourcecodeProjectMetadata.forks_count}
 
@@ -282,55 +229,23 @@ html(lang="en")
 								if (sourcecodeVersion)
 									br
 									span commit: 
-										a.footer-link(href=`https://github.com/janoside/btc-rpc-explorer/commit/${sourcecodeVersion}`) #{sourcecodeVersion}
+										a.footer-link(href=`https://github.com/d0wn3d/gbx-rpc-explorer/commit/${sourcecodeVersion}`) #{sourcecodeVersion}
 								
-								br
-								span released: #{sourcecodeDate}
-								span(style="font-size: 0.9em;")  (
-									a.footer-link(href="./changelog") changelog
-									span )
-
-					.col-lg-3
-						if (config.demoSite)
-							.mb-4
-								h6 Public Demos
-
-								.ms-2
-									if (coinConfig.demoSiteUrlsByNetwork && coinConfig.demoSiteUrlsByNetwork.main)
-										a.footer-link(href=coinConfig.demoSiteUrlsByNetwork.main) #{coinConfig.demoSiteUrlsByNetwork.main}
-									else
-										a.footer-link(href="https://bitcoinexplorer.org") https://bitcoinexplorer.org
-
 									br
+									span released: #{sourcecodeDate}
 
-									a.footer-link(href="http://btcexpz7xlwrqknqw6p3bok6shf73qtkd6zxct4x4qta2ktvh7ntprad.onion", title="Tor v3 Hidden Service", data-bs-toggle="tooltip") btcexp….onion
-									span.ms-1 (tor v3)
-									+copyTextButton("http://btcexpz7xlwrqknqw6p3bok6shf73qtkd6zxct4x4qta2ktvh7ntprad.onion")
-									
-									div.mt-2
-										- var demoSites = ["main", "test", "signet"];
-										
-										each demoSite in demoSites
-											a.me-2(href=coinConfig.demoSiteUrlsByNetwork[demoSite], title=coinConfig.siteTitlesByNetwork[demoSite], data-bs-toggle="tooltip")
-												img(src=assetUrl(coinConfig.logoUrlsByNetwork[demoSite]), alt=coinConfig.siteTitlesByNetwork[demoSite], style="width: 40px; height: 40px;")
+								br
+								a.footer-link(href="./changelog") changelog
 
 					.col-lg-3
 						.mb-4
-							h6 Links
+							h6 GoByte
 
 							.ms-2
-								span(style="font-size: 1.5rem;")
-									if (global.sourcecodeProjectMetadata)
-										a.text-white.mb-1.me-3(href="https://github.com/janoside/btc-rpc-explorer", title="View source code", data-bs-toggle="tooltip")
-											i.bi-git
+								a.footer-link(href="https://gobyte.network", target="_blank") gobyte.network
+								br
+								a.footer-link(href="https://github.com/gobytecoin/gobyte", target="_blank") GoByte Core source code
 
-									a.text-danger.mb-1.me-3(href="https://donate.bitcoinexplorer.org", target="_blank", title="Support this project with a donation", data-bs-toggle="tooltip")
-										i.bi-heart-fill.text-danger
-
-									a.text-white.mb-1(href="https://twitter.com/BitcoinExplorer", target="_blank", title="Follow @BitcoinExplorer on Twitter", data-bs-toggle="tooltip")
-										i.bi-twitter.text-twitter
-								
-								
 
 		+sharedScriptTags
 		
@@ -340,7 +255,7 @@ html(lang="en")
 			var currentBrowserTzOffset = (new Date().getTimezoneOffset() / 60).toString();
 			var userTzOffset = "!{userTzOffset}";
 			
-			document.addEventListener("DOMContentLoaded", function(event) {''
+			document.addEventListener("DOMContentLoaded", function(event) {
 				enableTooltipsAndPopovers();
 
 				onLoad_tabSelection();

@@ -1,7 +1,10 @@
 $body-bg: #fff;
 $body-color: #212529;
 
-$main-bg: #f0f4f7;
+$main-bg: #eff4fa;
+
+$blue: #1d66af;
+$link-color: $blue;
 
 $border-color: #e4e7eb;
 $card-border-color: $border-color;
@@ -38,19 +41,11 @@ $nav-tabs-border-color: lighten($body-color, 45%);
 }
 
 .bg-header-footer {
-	background-color: #212529 !important;
+	background-color: #262a42 !important;
 }
 
 .bg-header-footer-highlight {
-	background-color: lighten(#212529, 15%) !important;
-}
-
-.bg-header-footer {
-	background-color: #162740 !important;
-}
-
-.bg-header-footer-highlight {
-	background-color: lighten(#162740, 15%) !important;
+	background-color: lighten(#262a42, 15%) !important;
 }
 
 .bg-gradient-body-to-main {

@@ -1,26 +1,12 @@
 "use strict";
 
-const debug = require("debug");
-const debugLog = debug("btcexp:router");
-
 const express = require('express');
 const router = express.Router();
-const util = require('util');
-const moment = require('moment');
-const qrcode = require('qrcode');
-const bitcoinjs = require('bitcoinjs-lib');
-const sha256 = require("crypto-js/sha256");
-const hexEnc = require("crypto-js/enc-hex");
 const Decimal = require("decimal.js");
-const markdown = require("markdown-it")();
 const asyncHandler = require("express-async-handler");
 
 const utils = require('./../app/utils.js');
-const coins = require("./../app/coins.js");
-const config = require("./../app/config.js");
 const coreApi = require("./../app/api/coreApi.js");
-const addressApi = require("./../app/api/addressApi.js");
-const rpcApi = require("./../app/api/rpcApi.js");
 
 
 
@@ -98,73 +84,6 @@ router.get("/difficulty-by-height/:blockHeights", asyncHandler(async (req, res, 
 	res.json(results);
 
 	next();
-}));
-
-
-
-const predictedBlocksStatuses = Object.create(null);
-const predictedBlocksOutputs = Object.create(null);
-
-router.get("/predicted-blocks-status", asyncHandler(async (req, res, next) => {
-	const statusId = req.query.statusId;
-	if (statusId && predictedBlocksStatuses[statusId]) {
-		res.json(predictedBlocksStatuses[statusId]);
-
-		next();
-
-	} else {
-		res.json({});
-
-		next();
-	}
-}));
-
-router.get("/get-predicted-blocks", asyncHandler(async (req, res, next) => {
-	const statusId = req.query.statusId;
-
-	if (statusId && predictedBlocksOutputs[statusId]) {
-		let output = predictedBlocksOutputs[statusId];
-		
-		res.json(output);
-
-		next();
-
-		delete predictedBlocksOutputs[statusId];
-		delete predictedBlocksStatuses[statusId];
-
-	} else {
-		res.json({});
-
-		next();
-	}
-}));
-
-router.get("/build-predicted-blocks", asyncHandler(async (req, res, next) => {
-	try {
-		// long timeout
-		res.connection.setTimeout(600000);
-
-
-		const statusId = req.query.statusId;
-		if (statusId) {
-			predictedBlocksStatuses[statusId] = {};
-		}
-
-		res.json({success:true, status:"started"});
-
-		next();
-
-
-		let output = await coreApi.buildPredictedBlocks(statusId, (update) => {
-			predictedBlocksStatuses[statusId] = update;
-		});
-
-		// store summary until it's retrieved via /api/get-mempool-summary
-		predictedBlocksOutputs[statusId] = output;
-
-	} catch (err) {
-		utils.logError("329r7whegee", err);
-	}
 }));
 
 
@@ -327,19 +246,17 @@ router.get("/mempool-tx-summaries/:txids", asyncHandler(async (req, res, next) =
 
 		for (let i = 0; i < txids.length; i++) {
 			const txid = txids[i];
-			const key = txid.substring(0, 6);
 
 			promises.push(new Promise(async (resolve, reject) => {
 				try {
 					const item = await coreApi.getMempoolTxDetails(txid, false);
 					const itemSummary = {
 						f: item.entry.fees.modified,
-						sz: item.entry.vsize ? item.entry.vsize : item.entry.size,
+						sz: item.entry.size,
 						af: item.entry.fees.ancestor,
 						df: item.entry.fees.descendant,
 						dsz: item.entry.descendantsize,
-						t: item.entry.time,
-						w: item.entry.weight ? item.entry.weight : item.entry.size * 4
+						t: item.entry.time
 					};
 
 					results.push(itemSummary);

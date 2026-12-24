@@ -1,6 +1,6 @@
 {
-    "name": "@BitcoinExplorer",
-    "short_name": "@BitcoinExplorer",
+    "name": "GoByte Testnet Explorer",
+    "short_name": "GoByte Testnet",
     "icons": [
         {
             "src": "/img/network-mainnet/android-chrome-192x192.png",
@@ -13,7 +13,7 @@
             "type": "image/png"
         }
     ],
-    "theme_color": "#ffffff",
-    "background_color": "#ffffff",
+    "theme_color": "#262a42",
+    "background_color": "#262a42",
     "display": "standalone"
 }

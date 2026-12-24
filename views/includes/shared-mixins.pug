@@ -128,6 +128,18 @@ mixin summaryItem(title, titleDesc, subtitle, subtitleDesc, linkText, linkUrl, l
 	- locals.summaryItemIndex++;
 
 
+// coinbase transactions are marked at their input already
+mixin txBadges(tx)
+	- let specialTxInfo = utils.getSpecialTxInfo(tx);
+	if (specialTxInfo && !utils.isCoinbaseTx(tx))
+		span.badge.bg-info.fw-normal.ms-2(title="A special transaction. It carries extra data about masternodes or quorums.", data-bs-toggle="tooltip") #{specialTxInfo.name}
+
+	if (tx.instantlock_internal)
+		span.badge.bg-success.fw-normal.ms-2(title="Locked by InstantSend: no other transaction can spend the same coins.", data-bs-toggle="tooltip")
+			i.bi-lightning-fill.me-1
+			| InstantSend
+
+
 // options keys:
 // 		- blockHeightsByTxid
 // 		- sharedBlockHeight (int)
@@ -177,9 +189,7 @@ mixin txList(visibleTxs, txCount, limit, offset, inputsByTxid, options={})
 							a.d-none.d-md-inline.d-lg-none(href=`./tx/${tx.txid}${tx_height_param}`) #{utils.ellipsizeMiddle(tx.txid, 24)}
 							a.d-none.d-lg-inline(href=`./tx/${tx.txid}${tx_height_param}`) #{utils.ellipsizeMiddle(tx.txid, 48)}
 
-							if (global.specialTransactions && global.specialTransactions[tx.txid])
-								a.ms-2(data-bs-toggle="tooltip", title=`${coinConfig.name} Fun! There's something special about this transaction…`)
-									+funItemIcon
+							+txBadges(tx)
 
 
 
@@ -216,28 +226,28 @@ mixin txList(visibleTxs, txCount, limit, offset, inputsByTxid, options={})
 								- var mempoolDetailsFee = ((mempoolDetails.fees && mempoolDetails.fees.modified) ? mempoolDetails.fees.modified : (mempoolDetails.fee ? mempoolDetails.fee : 0));
 								
 								- txFee = new Decimal(mempoolDetailsFee);
-								- txFeeRate = txFee.times(coinConfig.baseCurrencyUnit.multiplier).dividedBy(mempoolDetails.vsize);
+								- txFeeRate = txFee.times(coinConfig.baseCurrencyUnit.multiplier).dividedBy(mempoolDetails.size);
 
 
 							if (!coinbaseTx && totalIOValues.input && totalIOValues.output)
 								- txFee = new Decimal(totalIOValues.input).minus(totalIOValues.output);
-								- txFeeRate = txFee.dividedBy(tx.vsize).times(coinConfig.baseCurrencyUnit.multiplier);
+								- txFeeRate = txFee.dividedBy(tx.size).times(coinConfig.baseCurrencyUnit.multiplier);
 
 							
-							if (!coinbaseTx && Object.keys(txInputs).length < tx.vin.length)
+							if (!coinbaseTx && Object.keys(txInputs || {}).length < tx.vin.length)
 								+infoBadge
 									span(data-bs-toggle="tooltip", title="Data truncated by performance settings. See transaction details for fee info.")
 										span.fw-light …
 
 							else if (txFee)
 								+infoBadge
-									span.border-dotted.fw-bold.me-1(title="The miner fee (and fee rate) paid by this transaction. The fee equals the difference between the total input value and the total output value.", data-bs-toggle="tooltip") fee
+									span.border-dotted.fw-bold.me-1(title="The fee (and fee rate) paid by this transaction. The fee equals the difference between the total input value and the total output value.", data-bs-toggle="tooltip") fee
 									+_valueDisplaySat(txFee, 1000)
 
 									if (txFee > 0)
 										span.ms-2 (
-											| #{parseInt(txFee.dividedBy(tx.vsize).times(coinConfig.baseCurrencyUnit.multiplier)).toLocaleString()}
-											span.text-tiny.ms-1 sat/vB
+											| #{parseInt(txFee.dividedBy(tx.size).times(coinConfig.baseCurrencyUnit.multiplier)).toLocaleString()}
+											span.text-tiny.ms-1 sat/B
 											span )
 								
 
@@ -290,7 +300,7 @@ mixin txList(visibleTxs, txCount, limit, offset, inputsByTxid, options={})
 
 							if (options.showConfirmations)
 								+darkBadge
-									if (txBlockHeight > 0 || tx.txid == '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b')
+									if (txBlockHeight > 0 || tx.txid == genesisCoinbaseTransactionId)
 										span(title=`${(options.currentBlockHeight - txBlockHeight + 1).toLocaleString()} confirmation${(options.currentBlockHeight - txBlockHeight > 1) ? "s" :""}`, data-bs-toggle="tooltip")
 											i.bi-lock.me-1
 											- var confCount = options.currentBlockHeight - txBlockHeight + 1;
@@ -361,8 +371,8 @@ mixin pageTab(name, defaultActive=false)
 
 mixin valueDisplay(val, options={})
 	if (val > 0)
-		if (userSettings.displayCurrency == "btc")
-			+_valueDisplayBtc(val, options)
+		if (userSettings.displayCurrency == "gbx")
+			+_valueDisplayGbx(val, options)
 
 		else if (userSettings.displayCurrency == "sat")
 			+_valueDisplaySat(val, 1000000)
@@ -374,13 +384,11 @@ mixin valueDisplay(val, options={})
 		span 0
 
 
-mixin _valueDisplayBtc(val, options={})
+mixin _valueDisplayGbx(val, options={})
 	- var parts = utils.formatCurrencyAmount(val, userSettings.displayCurrency);
 
 	//span #{JSON.stringify(parts)}
 
-	//span.d-inline.d-sm-none.fw-light.me-tiny ₿
-	
 	span #{parts.val}
 		if (parts.lessSignificantDigits && !options.hideLessSignificantDigits)
 			span.text-small.text-darken.ms-1 #{parts.lessSignificantDigits}
@@ -408,7 +416,7 @@ mixin _valueDisplaySat(val, summarizeMin=Infinity, summarizeDecimals=3)
 		span #{largeNumberData[1].abbreviation}
 		
 	else
-		span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.intVal.toLocaleString()}
+		span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.intVal.toLocaleString()}
 
 
 	if (exchangeRates)
@@ -431,12 +439,12 @@ mixin _valueDisplayLocal(val, summarizeMin=Infinity, summarizeDecimals=3)
 	if (Math.abs(parts.intVal) >= summarizeMin)
 		- var largeNumberData = utils.formatLargeNumberSignificant(parts.intVal, summarizeDecimals >= 0 ? summarizeDecimals : 3);
 		//span #{JSON.stringify(largeNumberData)} #{parts.intVal}
-		span.border-dotted(title=`${global.currencySymbols[userSettings.localCurrency]}${parts.intVal.toLocaleString()}<br/>${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC`, data-bs-toggle="tooltip", data-bs-html="true")
+		span.border-dotted(title=`${global.currencySymbols[userSettings.localCurrency]}${parts.intVal.toLocaleString()}<br/>${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}`, data-bs-toggle="tooltip", data-bs-html="true")
 			span #{largeNumberData[0]}
 			span.ms-1 #{largeNumberData[1].textDesc}
 
 	else
-		span.border-dotted(title=`${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC`, data-bs-toggle="tooltip") #{parts.val}
+		span.border-dotted(title=`${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}`, data-bs-toggle="tooltip") #{parts.val}
 	
 
 mixin valueDisplaySpecial(val, maxDecimals=-1, summarizeAlways=false, summarizeMin=Infinity, summarizeDecimals=-1)
@@ -462,16 +470,16 @@ mixin valueDisplaySpecial(val, maxDecimals=-1, summarizeAlways=false, summarizeM
 				//span #{JSON.stringify(parts)}
 				- var largeNumberData = utils.formatLargeNumberSignificant(parts.intVal, summarizeDecimals >= 0 ? summarizeDecimals : 2);
 				//span #{JSON.stringify(largeNumberData)} #{parts.intVal}
-				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{largeNumberData[0]} #{largeNumberData[1].textDesc}
+				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{largeNumberData[0]} #{largeNumberData[1].textDesc}
 			
 			else if (maxDecimals == 0)
-				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.intVal.toLocaleString()}
+				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.intVal.toLocaleString()}
 
 			else if (maxDecimals > 0)
-				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.val}
+				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.val}
 			
 			else
-				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} BTC` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.val}
+				span(class=(localCurrencyDisplay ? "border-dotted" : false), title=(localCurrencyDisplay ? `${utils.formatCurrencyAmount(val, coinConfig.defaultCurrencyUnit.name.toLowerCase()).simpleVal} ${coinConfig.ticker}` : false), data-bs-toggle=(localCurrencyDisplay ? "tooltip" : false)) #{parts.val}
 					if (parts.lessSignificantDigits)
 						span.text-small.text-muted.ms-1 #{parts.lessSignificantDigits}
 
@@ -753,75 +761,9 @@ mixin funItemIcon
 
 
 
-mixin blockCountdown(title, blocksLeft)
-	- var countdownId = utils.getRandomString(10, "aA");
-	.alert.alert-success
-		.d-flex.justify-content-between
-			div
-				h5.mb-0
-					span.me-2 #{title}:
-
-					span.lead(id=`countdown-time-${countdownId}`)
-						| #{blocksLeft.toLocaleString()} block#{blocksLeft > 1 ? "s" : ""}
-						
-						- var secondsToGo = 10 * 60 * blocksLeft;
-						- var minutesToGo = secondsToGo / 60;
-						- var hoursToGo = minutesToGo / 60;
-						- var daysToGo = hoursToGo / 24;
-
-						span.ms-1 (
-						span ~
-						if (daysToGo > 2)
-							| #{parseInt(daysToGo)} days
-							- var hours = 24 * (daysToGo - Math.floor(daysToGo));
-							if (hours > 1)
-								span.ms-1 #{parseInt(hours)} hour#{parseInt(hours) > 1 ? "s" :""}
-
-						else if (daysToGo > 1)
-							| 1 day
-							- var hours = 24 * (daysToGo - Math.floor(daysToGo));
-							if (hours > 1)
-								span.ms-1 #{parseInt(hours)} hour#{parseInt(hours) > 1 ? "s" :""}
-
-						else if (hoursToGo > 2)
-							| #{parseInt(hoursToGo)} hours
-							- var minutes = 60 * (hoursToGo - Math.floor(hoursToGo));
-							if (minutes > 1)
-								span.ms-1 #{parseInt(minutes)} minute#{parseInt(minutes) > 1 ? "s" :""}
-
-						else if (hoursToGo >= 1)
-							| 1 hour
-							- var minutes = 60 * (hoursToGo - Math.floor(hoursToGo));
-							if (minutes > 1)
-								span.ms-1 #{parseInt(minutes)} minute#{parseInt(minutes) > 1 ? "s" :""}
-
-						else
-							- var minutes = 60 * (hoursToGo - Math.floor(hoursToGo));
-							span #{parseInt(minutes)} minute#{parseInt(minutes) > 1 ? "s" :""}
-
-						span )
-
-			if (block)
-				a.text-body(href="javascript:void(0);", onclick=`$("#countdown-block-${countdownId}").toggle(); $(".countdown-togglers-${countdownId}").toggle();`)
-					i.bi-plus-square(class=`countdown-togglers-${countdownId}`)
-					i.bi-dash-square(class=`countdown-togglers-${countdownId}`, style="display: none;")
-
-		if (block)
-			div(id=`countdown-block-${countdownId}`, style="display: none;")
-				.mt-2
-					block
-
-		
-
-
 mixin copyTextButton(text)
 	small.ms-2
-		if (false)
-			a(href="javascript:void(0)", title="Copy", data-clipboard-text=text, data-bs-toggle="tooltip", onclick=`copyTextToClipboard("${text}"); $(".icon-copy").toggle(); $(this).find(".icon-copied").toggle(); setTimeout(() => { $(this).find(".icon-copy").toggle(); $(this).find(".icon-copied").toggle(); }, 2000); return false;`)
-				i.bi-clipboard2.text-info.icon-copy
-				i.bi-clipboard2-check.text-success.icon-copied(style="display: none;")
-
-		a(href="javascript:void(0)", title="Copy", data-clipboard-text=text, data-bs-toggle="tooltip", onclick=`copyTextToClipboard("${text}"); $(this).attr("title", "Copied!").tooltip("_fixTitle").tooltip("show"); $(this).mouseleave(function() { $(this).tooltip("hide"); $(this).attr("data-bs-original-title", "Copy"); });`)
+		a(href="javascript:void(0)", title="Copy", data-clipboard-text=text, data-bs-toggle="tooltip", onclick=`copyTextToClipboard($(this).attr("data-clipboard-text")); $(this).attr("title", "Copied!").tooltip("_fixTitle").tooltip("show"); $(this).mouseleave(function() { $(this).tooltip("hide"); $(this).attr("data-bs-original-title", "Copy"); });`)
 			i.bi-clipboard2.text-info
 
 
@@ -896,10 +838,10 @@ mixin blockRangeFilters
 				div.mb-2
 					span.border-dotted.text-uppercase.fw-light.text-card-highlight(title="Analyze blocks over the last N days (approximated using average block time).", data-bs-toggle="tooltip") Time Range
 				div.btn-group
-					a.btn.btn-primary.block-count-btn(href="javascript:void(0)", data-blockCount="144") 1 day
-					a.btn.btn-outline-primary.block-count-btn(href="javascript:void(0)", data-blockCount="432") 3 day
-					a.btn.btn-outline-primary.block-count-btn(href="javascript:void(0)", data-blockCount="1008") 7 day
-					a.btn.btn-outline-primary.block-count-btn(href="javascript:void(0)", data-blockCount="4320") 30 day
+					a.btn.btn-primary.block-count-btn(href="javascript:void(0)", data-blockCount=coinConfig.blocksPerDay) 1 day
+					a.btn.btn-outline-primary.block-count-btn(href="javascript:void(0)", data-blockCount=(3 * coinConfig.blocksPerDay)) 3 day
+					a.btn.btn-outline-primary.block-count-btn(href="javascript:void(0)", data-blockCount=(7 * coinConfig.blocksPerDay)) 7 day
+					a.btn.btn-outline-primary.block-count-btn(href="javascript:void(0)", data-blockCount=(30 * coinConfig.blocksPerDay)) 30 day
 
 		.float-start.me-4
 			div(id="block-selections-buttons")
@@ -910,10 +852,13 @@ mixin blockRangeFilters
 					button.btn.btn-outline-primary.dropdown-toggle(type="button", id="preconfigured-dropdown", data-bs-toggle="dropdown", aria-haspopup="true", aria-expanded="false") Selections
 					div.dropdown-menu(aria-labelledby="preconfigured-dropdown")
 						a.dropdown-item(href="javascript:void(0)", data-blocks="0-199") First 200 Blocks
-						a.dropdown-item(href="javascript:void(0)", data-blocks="209900-210100") First Halving ±100
-						a.dropdown-item(href="javascript:void(0)", data-blocks="419900-420100") Second Halving ±100
-						a.dropdown-item(href="javascript:void(0)", data-blocks="629900-630100") Third Halving ±100
-						a.dropdown-item(href="javascript:void(0)", data-blocks="481724-481924") SegWit Activation ±100
+
+						- let rewardReductions = coinConfig.rewardReductionCount(currentBlockHeight || 0, activeBlockchain);
+						- let rewardReductionInterval = coinConfig.rewardReductionInterval(activeBlockchain);
+						each number in Array.from({length: rewardReductions}, (x, i) => i + 1)
+							- let height = number * rewardReductionInterval;
+							if (height + 100 <= currentBlockHeight)
+								a.dropdown-item(href="javascript:void(0)", data-blocks=`${height - 100}-${height + 100}`) Reward Reduction ##{number} ±100
 
 		.float-start
 			div(id="time-range-buttons")
@@ -936,9 +881,7 @@ mixin pagination(limit, offset, sort, itemCount, baseUrl, justification="start",
 		- pageCount++;
 	- }
 	- var paginationUrlFunction = function(x) {
-		- return `${baseUrl}?limit=${limit}&offset=${(x - 1) * limit}${sort ? ("&sort=" + sort) : ""}`
-		//- return baseUrl + "?limit=" + limit + "&offset=" + ((x - 1) * limit);
-		//- return baseUrl + "?limit=" + limit + "&offset=" + ((x - 1) * limit + "&sort=" + sort);
+		- return `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}limit=${limit}&offset=${(x - 1) * limit}${sort ? ("&sort=" + sort) : ""}`
 	- }
 
 	- var pageNumbers = [];
@@ -986,43 +929,3 @@ mixin graphPageScriptSetup(dateAdapterNeeded=false)
 			var gridLineColor = "#dddddd";
 
 	script(src=assetUrl('./js/decimal.js'))
-
-
-mixin quote(quote, quoteIndex=-1, options={fontSize: 3, align:"start", includeQuotes:false})
-	- let fontSize = (options && options.fontSize) ? options.fontSize : 3;
-	- let align = (options && options.align) ? options.align : "start";
-	- let includeQuotes = (options && options.includeQuotes != null) ? options.includeQuotes : false;
-
-	blockquote.blockquote.mb-0(class=((align == "center") ? "text-center" : false ))
-		span.font-serif.fw-light(class=`fs-${fontSize}`)
-			
-			if (options && options.includeQuotes)
-				span(style="font-size: 110%;") "&nbsp;
-			
-			if (quoteIndex >= 0)
-				a.text-reset(href=`./quote/${quoteIndex}`) #{quote.text}
-			else
-				span #{quote.text}
-		
-			if (options && options.includeQuotes)
-				span(style="font-size: 110%;") &nbsp;"
-
-		.ms-8.mt-2(class=`fs-${fontSize + 2}`)
-			if (quote.speaker.indexOf("https://twitter.com") >= 0)
-				- var account = quote.speaker.substring("https://twitter.com/".length);
-				| — 
-				a.fs-5(href=quote.speaker, target="_blank") @#{account}
-
-			else
-				span — #{quote.speaker}
-
-			small.fw-light ,&nbsp;
-				if (quote.url)
-					a(href=quote.url, target="_blank") #{quote.date}
-
-				else
-					| #{quote.date}
-
-			if (quote.context)
-				div
-					i.fs-6.text-muted.ms-2 (#{quote.context})

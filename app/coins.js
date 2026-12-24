@@ -1,9 +1,9 @@
 "use strict";
 
-const btc = require("./coins/btc.js");
+const gbx = require("./coins/gbx.js");
 
 module.exports = {
-	"BTC": btc,
+	"GBX": gbx,
 
-	"coins":["BTC"]
+	"coins":["GBX"]
 };

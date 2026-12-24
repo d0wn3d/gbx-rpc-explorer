@@ -8,7 +8,7 @@ block content
 
 
 	+dismissableInfoAlert("miningSummaryPageNoteDismissed", "About Mining Summary...")
-		| !{markdown("The **Mining Summary** tool queries a range of blocks from Bitcoin Core and tries to identify the miner for each block. The identification of a mining entity is an imperfect process, relying on optional flagging by anonymous entities (though, in practice, it tends to work well).")}
+		| !{markdown("The **Mining Summary** tool queries a range of blocks from GoByte Core and tries to identify the miner for each block. The identification of a mining entity is an imperfect process, relying on optional flagging by anonymous entities (though, in practice, it tends to work well).")}
 		| Use the <b>Filters</b> section below to select the range of blocks to analyze.
 
 
@@ -31,7 +31,7 @@ block content
 	div#summary-table
 		.row
 			.col-lg-6
-				+contentSection("Revenue Breakdown")
+				+contentSection("Reward Breakdown")
 					canvas(id="revenue-breakdown-chart")
 
 			.col-lg-6
@@ -43,9 +43,9 @@ block content
 									th.text-card-highlight.text-uppercase.fw-light Miner
 									th.text-end.text-card-highlight.text-uppercase.fw-light Blocks
 									th.text-end.text-card-highlight.text-uppercase.fw-light
-										span.border-dotted(title="Σ (Subsidy + Fees)", data-bs-toggle="tooltip") Revenue
+										span.border-dotted(title="Σ (Subsidy + Fees). This includes the part that goes to the masternodes.", data-bs-toggle="tooltip") Rewards
 									th.text-end.text-card-highlight.text-uppercase.fw-light
-										span.border-dotted(title="Percent of total subsidy plus fees", data-bs-toggle="tooltip") % Revenue
+										span.border-dotted(title="Percent of total subsidy plus fees", data-bs-toggle="tooltip") % Rewards
 									
 							tbody(id="summary-table-body")
 								tr(id="miner-summary-prototype", style="display: none;")
@@ -78,10 +78,6 @@ block content
 										| 100%
 
 		
-	if (false)
-		pre
-			code.json#json-content
-
 block endOfBody
 	
 	+graphPageScriptSetup
@@ -93,13 +89,13 @@ block endOfBody
 		var statusInterval;
 		var graph = null;
 
-		var currentBlockHeight = !{currentBlockHeight};
+		var currentBlockHeight = !{currentBlockHeight || 0};
 		var colors = ["#003f5c", "#2f4b7c", "#665191", "#a05195", "#d45087", "#f95d6a", "#ff7c43", "#ffa600", "#85cb39", "#00d688"];
 		
 		$(document).ready(function() {
 			prepareUI();
 
-			loadMiningData(currentBlockHeight - 144, currentBlockHeight);
+			loadMiningData(currentBlockHeight - !{coinConfig.blocksPerDay}, currentBlockHeight);
 		});
 
 		function updateStatus() {
@@ -127,10 +123,6 @@ block endOfBody
 						if (summaryResult && summaryResult.overall) {
 							summary = summaryResult;
 
-							$("#json-content").text(JSON.stringify(summary, null, 4));
-
-							hljs.highlightAll();
-
 							displaySummaryData(summary);
 						}
 					}).always(() => {
@@ -143,6 +135,10 @@ block endOfBody
 		}
 
 		function loadMiningData(startBlock, endBlock) {
+			// stay on the chain, also when it is still shorter than the selected range
+			startBlock = Math.max(startBlock, 0);
+			endBlock = Math.min(endBlock, currentBlockHeight);
+
 			statusId = Math.random().toString(36).substr(2, 5);
 
 			statusInterval = setInterval(function() { updateStatus(); }, 125);
@@ -203,7 +199,7 @@ block endOfBody
 					row.find(".miner-name").text(minerName);
 				}
 
-				row.find(".miner-block-count").html(`<a href='javascript:void(0);' onclick="javascipt:$('#miner-block-heights-${i}').toggle();" title="Click to show ${minerSummary.blocks.length.toLocaleString()} block height(s)" data-bs-toggle="tooltip">${minerSummary.blocks.length.toLocaleString()}</a><br/><small id='miner-block-heights-${i}' style='display: none;'>${blockHeightsHtml}</small>`);
+				row.find(".miner-block-count").html(`<a href='javascript:void(0);' onclick="$('#miner-block-heights-${i}').toggle();" title="Click to show ${minerSummary.blocks.length.toLocaleString()} block height(s)" data-bs-toggle="tooltip">${minerSummary.blocks.length.toLocaleString()}</a><br/><small id='miner-block-heights-${i}' style='display: none;'>${blockHeightsHtml}</small>`);
 				row.find(".miner-block-percent").text(`(${new Decimal(minerSummary.blocks.length).dividedBy(summary.overall.blockCount).times(100).toDecimalPlaces(1)}%)`);
 				
 				var subsidyPlusFees = new Decimal(minerSummary.totalSubsidy).plus(new Decimal(minerSummary.totalFees));

@@ -22,10 +22,8 @@ const onHeadersListener = (config, req, statusCode, startTimeNanos, statTracker)
 			return;
 		}
 
-		let allActions = "*";
 		if (config.normalizeAction) {
 			action = config.normalizeAction(action);
-			allActions = config.normalizeAction(allActions);
 		}
 
 		statTracker.trackPerformance(`action.${action}`, responseTimeMillis);

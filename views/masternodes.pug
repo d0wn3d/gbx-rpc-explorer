@@ -1,0 +1,67 @@
+extends layout
+
+block headContent
+	title Masternodes
+
+block content
+	+pageTitle("Masternodes")
+
+	+dismissableInfoAlert("masternodesPageNoteDismissed", "About Masternodes...")
+		.mb-0 Masternodes are servers that hold a collateral of 1,000 #{coinConfig.ticker}. They run InstantSend and ChainLocks, vote on budget proposals, and receive a part of every block's reward in turn.
+
+	if (masternodeCount && masternodes)
+		+contentSection("Summary")
+			+summaryRow(2)
+				+summaryItem("Enabled", "Masternodes that can be paid and that can take part in quorums.")
+					span.text-success #{masternodeCount.enabled.toLocaleString()}
+
+				+summaryItem("Registered", "All masternodes, including the ones that are banned or revoked.")
+					| #{masternodeCount.total.toLocaleString()}
+
+		if (masternodes.length == 0)
+			+contentSection
+				| No masternodes found
+
+		else
+			+contentSection("Masternode List")
+				p.text-muted Enabled masternodes come first, starting with the one that has waited longest for a payment.
+
+				.table-responsive
+					table.table.table-borderless.table-striped
+						thead
+							tr
+								th.text-card-highlight.text-uppercase.fw-light #
+								th.text-card-highlight.text-uppercase.fw-light Registration
+								th.text-card-highlight.text-uppercase.fw-light Status
+								th.text-card-highlight.text-uppercase.fw-light.d-none.d-md-table-cell Service
+								th.text-card-highlight.text-uppercase.fw-light.d-none.d-lg-table-cell Payout Address
+								th.text-end.text-card-highlight.text-uppercase.fw-light Last Paid
+
+						tbody
+							each item, index in masternodes
+								tr
+									td
+										small.text-muted #{(offset + index + 1).toLocaleString()}
+
+									td
+										a(href=`./masternode/${item.proTxHash}`) #{utils.ellipsizeMiddle(item.proTxHash, 16)}
+
+									td
+										if (item.status == "ENABLED")
+											span.text-success enabled
+										else
+											span.text-danger #{item.status.toLowerCase().replace("_", " ")}
+
+									td.d-none.d-md-table-cell #{item.address}
+
+									td.d-none.d-lg-table-cell
+										a(href=`./address/${item.payee}`) #{item.payee}
+
+									td.text-end
+										if (item.lastpaidblock > 0)
+											a(href=`./block-height/${item.lastpaidblock}`) #{item.lastpaidblock.toLocaleString()}
+										else
+											span.text-muted never
+
+				if (masternodeCount.total > limit)
+					+pagination(limit, offset, null, masternodeCount.total, paginationBaseUrl, "center")

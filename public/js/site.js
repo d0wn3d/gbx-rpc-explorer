@@ -20,7 +20,7 @@ function updateFeeRateValue(element, val, digits, showUnit=true) {
 		url: `./internal-api/utils/formatCurrencyAmountInSmallestUnits/${val},${digits}`
 
 	}).done(function(result) {
-		element.html(`<span>${result.val}${showUnit ? ("<small class='ms-2'>" + result.currencyUnit + "/vB</small>") : ""}</span>`);
+		element.html(`<span>${result.val}${showUnit ? ("<small class='ms-2'>" + result.currencyUnit + "/B</small>") : ""}</span>`);
 	});
 }
 
@@ -92,14 +92,6 @@ function activateTheme(themeName) {
 	$.get(`./changeSetting?name=uiTheme&value=${themeName}`, function(data) {
 		console.log("Theme updated.");
 	});
-}
-
-function iframeLoaded(iframeId) {
-	var iframeElement = document.getElementById(iframeId);
-
-	if (iframeElement) {
-		iframeElement.height = iframeElement.contentWindow.document.body.scrollHeight + "px";
-	}
 }
 
 function ellipsizeMiddle(str, length, replacement="…", extraCharAtStart=true) {

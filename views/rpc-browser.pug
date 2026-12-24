@@ -30,13 +30,6 @@ block content
 								a.me-2(href=`./session-data?action=add-rpc-favorite&data=${method}`, title="Add as a Favorite", data-bs-toggle="tooltip")
 									i.bi-star.text-warning
 
-							span.small.text-muted (
-								a(href=`https://developer.bitcoin.org/reference/rpc/${method}.html`, target="_blank") Developer Docs
-									i.bi-box-arrow-up-right.ms-2
-								| )
-							
-
-					
 					- var tabs = ["Execute", "Help Content"];
 					if (methodhelp.args && methodhelp.args.length > 0)
 						- tabs.push("Argument Details")
@@ -62,10 +55,6 @@ block content
 									input(type="hidden", name="_csrf", value=csrfToken)
 									input(type="hidden", name="method", value=method)
 
-									if (false)
-										pre
-											code.json #{JSON.stringify(argValues, null, 4)}
-									
 									div
 										each argX, index in methodhelp.args
 											.mb-3
@@ -126,7 +115,7 @@ block content
 				else
 
 					+dismissableInfoAlert("rpcBrowserNoteDismissed", "About RPC Browser...")
-						.mb-2 This tool lists all RPC commands that your node makes publicly visible. Clicking on any command in the list will display additional information about that command and provide an interactive tool for submitting the command to your node.
+						.mb-2 This tool lists the read-only RPC commands of the node that this explorer allows. Clicking on any command in the list will display additional information about that command and provide an interactive tool for submitting the command to your node.
 
 			.col-md-3
 				if (session.favoriteRpcCommands && session.favoriteRpcCommands.length > 0)
@@ -159,6 +148,3 @@ block content
 							each methodX, methodIndex in section.methods
 								li
 									a(href=`./rpc-browser?method=${methodX.name}`, class=(methodX.name == method ? "text-info" : false), style=(methodX.name == method ? "font-weight: bold; font-style: italic;" : false)) #{methodX.name}
-							
-							
-

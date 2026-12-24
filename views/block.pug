@@ -44,11 +44,10 @@ block content
 			+pageTab("Details", true)
 
 
-				if (global.specialBlocks && global.specialBlocks[result.getblock.hash])
-					- var sbInfo = global.specialBlocks[result.getblock.hash];
-
-					+funAlert(sbInfo.alertBodyHtml, sbInfo.summary, sbInfo.referenceUrl)
-				
+				if (coinConfig.isSuperblock(result.getblock.height, activeBlockchain))
+					.alert.alert-primary.shadow-sm(role="alert")
+						i.bi-bank.me-2
+						| This is a superblock. Its coinbase transaction also pays the approved budget proposals.
 
 				.clearfix
 					.float-end
@@ -72,6 +71,11 @@ block content
 
 						+summaryItem("Confirmations")
 							+confirmations(result.getblock.confirmations, false)
+
+							if (result.getblock.chainlock)
+								span.badge.bg-success.fw-normal.ms-2(title="Locked by the masternodes: this block can't be reorganized.", data-bs-toggle="tooltip")
+									i.bi-lock-fill.me-1
+									| ChainLock
 							
 
 						if (result.getblock.miner)
@@ -102,7 +106,7 @@ block content
 
 				if (result.blockstats && result.blockstats.ins && result.blockstats.ins > 0)
 					+contentSection("Fee Details", true, "blockPageShowFeeSummary", true)
-						+summaryRow(3 + (result.blockstats.feerate_percentiles ? 1 : 0))
+						+summaryRow(4)
 							+summaryItem("Total Fees")
 								if (result.blockstats.totalfee)
 									- var currencyValue = new Decimal(result.blockstats.totalfee).dividedBy(coinConfig.baseCurrencyUnit.multiplier);
@@ -112,22 +116,10 @@ block content
 									- var currencyValue = new Decimal(result.getblock.totalFees);
 									+valueDisplay(currencyValue)
 
-							if (result.blockstats.feerate_percentiles)
-								+summaryItem("Rate Percentiles", null, "sat/vB")
-									- var percentiles = [[10, 0], [50, 2], [90, 4]];
+							+summaryItem("Median Rate", null, "sat/B")
+								| #{result.blockstats.medianfeerate.toLocaleString()}
 
-									if (true)
-										.d-flex.justify-content-start.justify-content-md-center
-											each item, itemIndex in percentiles
-												.text-start.text-md-center(style="width: 75px;")
-													span.text-muted #{item[0]}
-														sup th
-
-													br
-													| #{result.blockstats.feerate_percentiles[item[1]]}
-
-
-							+summaryItem("Min / Max Rates", null, "sat/vB")
+							+summaryItem("Min / Max Rates", null, "sat/B")
 								if (result.blockstats.minfeerate || result.blockstats.minfeerate == 0)
 									span #{result.blockstats.minfeerate.toLocaleString()}
 									
@@ -142,7 +134,7 @@ block content
 								else
 									span ?
 
-							+summaryItem("Min / Max Values")
+							+summaryItem("Min / Max Fees")
 								if (result.blockstats.minfee)
 									- var currencyValue = new Decimal(result.blockstats.minfee).dividedBy(coinConfig.baseCurrencyUnit.multiplier);
 									+valueDisplay(currencyValue)
@@ -160,27 +152,13 @@ block content
 									span 0
 
 				+contentSection("Technical Details", true, "blockPageShowTechSummary")
-					+summaryRow(6 + (result.getblock.weight ? 1 : 0) + (result.getblock.size ? 1 : 0) + (result.blockstats ? 1 : 0) + (result.blockstats && result.blockstats.utxo_increase ? 1 : 0) + (result.blockstats && result.blockstats.maxtxsize ? 1 : 0))
-						if (result.getblock.weight)
-							+summaryItem("Weight", null, "wu", "Weight Units")
-								span #{result.getblock.weight.toLocaleString()}
-
-								- var full = new Decimal(result.getblock.weight).dividedBy(coinConfig.maxBlockWeight).times(100);
-								- var full2 = full.toDP(0);
-
-								small.text-muted.ms-1
-									| (
-									span.border-dotted(title=`${full.toDP(2)}% full`, data-bs-toggle="tooltip")
-										if (full >= 99 || full2 == 99)
-											span.text-success 99+%
-
-										else
-											span.text-primary #{full2}%
-									| )
-
+					+summaryRow(6 + (result.getblock.size ? 1 : 0) + (result.blockstats ? 1 : 0) + (result.blockstats && result.blockstats.utxo_increase ? 1 : 0) + (result.blockstats && result.blockstats.maxtxsize ? 1 : 0) + (result.getblock.cbTx ? 1 : 0) + (result.getblock.cbTx && result.getblock.cbTx.merkleRootQuorums ? 1 : 0))
 						if (result.getblock.size)
 							+summaryItem("Size", null, "B", "Bytes")
 								| #{result.getblock.size.toLocaleString()}
+
+								- var full = new Decimal(result.getblock.size).dividedBy(coinConfig.maxBlockSizeByNetwork[activeBlockchain]).times(100);
+								small.text-muted.ms-2 (#{full.toDP(2)}% full)
 
 						if (result.blockstats)
 							+summaryItem("Inputs / Outputs", "Total inputs and outputs across all transactions in the block")
@@ -210,8 +188,6 @@ block content
 
 						if (result.blockstats && result.blockstats.utxo_increase)
 							+summaryItem("UTXO Δ")
-								- var sizePlusMinus = (result.blockstats.utxo_size_inc > 0) ? "+" : "-";
-								- var sizeDeltaData = utils.formatLargeNumber(Math.abs(result.blockstats.utxo_size_inc), 1);
 								- var plusMinus = (result.blockstats.utxo_increase > 0) ? "+" : "";
 
 								span #{plusMinus}#{result.blockstats.utxo_increase.toLocaleString()}
@@ -242,6 +218,16 @@ block content
 						+summaryItem("Merkle Root")
 							| #{utils.ellipsizeMiddle(result.getblock.merkleroot, 12)}
 							+copyTextButton(result.getblock.merkleroot)
+
+						if (result.getblock.cbTx)
+							+summaryItem("Masternode List Root", "The merkle root of the masternode list as of this block.")
+								| #{utils.ellipsizeMiddle(result.getblock.cbTx.merkleRootMNList, 12)}
+								+copyTextButton(result.getblock.cbTx.merkleRootMNList)
+
+						if (result.getblock.cbTx && result.getblock.cbTx.merkleRootQuorums)
+							+summaryItem("Quorums Root", "The merkle root of the active masternode quorums as of this block.")
+								| #{utils.ellipsizeMiddle(result.getblock.cbTx.merkleRootQuorums, 12)}
+								+copyTextButton(result.getblock.cbTx.merkleRootQuorums)
 
 						+summaryItem("Chain Work", null, "hashes")
 							- var chainworkData = utils.formatLargeNumber(parseInt("0x" + result.getblock.chainwork), 2);
@@ -296,4 +282,3 @@ block content
 								div.highlight
 									pre
 										code.json #{JSON.stringify(result.blockstats, null, 4)}
-

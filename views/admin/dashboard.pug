@@ -173,65 +173,6 @@ block content
 										span #{new Decimal(item.successes).dividedBy(new Decimal(item.successes + item.failures)).times(100).toDP(1)}
 											small  %
 
-			if (electrumStats)
-				+contentSection("Electrum Stats")
-					.table-responsive
-						table.table.table-borderless.table-striped
-							thead
-								tr
-									th Action
-									th.text-end Count
-									th.text-end First Seen
-									th.text-end Last Seen
-
-							tbody
-								each item, itemName in electrumStats.base
-									tr
-										td #{itemName}
-										td.text-end #{item.count.toLocaleString()}
-
-										if (item.firstSeenAt)
-											td.text-end #{moment.duration(new Date().getTime() - item.firstSeenAt.getTime()).format()} ago
-										else
-											td.text-end -
-
-										if (item.lastSeenAt)
-											td.text-end #{moment.duration(new Date().getTime() - item.lastSeenAt.getTime()).format()} ago
-										else
-											td.text-end -
-
-					hr
-
-					.table-responsive
-						table.table.table-borderless.table-striped
-							thead
-								tr
-									th RPC
-									th.text-end Count
-									th.text-end Time
-										small  (s)
-									th.text-end Avg Time
-										small  (ms)
-									th.text-end Successes / Failures
-									th.text-end Success Rate
-
-							tbody
-								each item, itemName in electrumStats.rpc
-									tr
-										td #{itemName}
-										td.text-end #{item.count.toLocaleString()}
-										td.text-end #{(item.time / 1000).toLocaleString()}
-										td.text-end #{(item.time / item.count).toLocaleString()}
-										td.text-end
-											span.text-success #{item.successes.toLocaleString()}
-											span.mx-1 /
-											span.text-danger #{item.failures.toLocaleString()}
-
-										td.text-end
-											span #{new Decimal(item.successes).dividedBy(new Decimal(item.successes + item.failures)).times(100).toDP(1)}
-												small  %
-
-
 			+contentSection("Error Stats")
 				if (JSON.stringify(errorStats) == "{}")
 					span.text-success No errors encountered

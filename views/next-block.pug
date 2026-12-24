@@ -7,44 +7,47 @@ block content
 	+pageTitle("Next Block")
 
 	+dismissableInfoAlert("miningTemplatePageNoteDismissed", "About Next Block...")
-		.mb-2 The Next Block tool displays the output from the <b>getblocktemplate</b> command which is often used by miners for building a candidate for the next block. The transactions shown here were selected from your node's mempool and generally represent those with the highest (effective) fees.
+		.mb-2 The Next Block tool displays the output from the <b>getblocktemplate</b> command which is often used by miners for building a candidate for the next block. The transactions shown here were selected from your node's mempool and generally represent those with the highest fee rates.
 		div These details are just a best-guess based on the current mempool and will change with each refresh.
 
-	+pageTabs(["Details", "JSON"])
+	if (nextBlock)
+		- var blockTemplate = nextBlock.blockTemplate;
 
-	.tab-content
-		+pageTab("Details", true)
-			+contentSection("Summary")
-				+summaryRow(3)
-					+summaryItem("Transactions")
-						| #{blockTemplate.transactions.length.toLocaleString()}
+		+pageTabs(["Details", "JSON"])
+
+		.tab-content
+			+pageTab("Details", true)
+				+contentSection("Summary")
+					+summaryRow(4)
+						+summaryItem("Transactions")
+							| #{blockTemplate.transactions.length.toLocaleString()}
 
 
-					+summaryItem("Fee Rates", "Minimum / Median / Maximum fee rates for transaction expected to be included in the next block.", "sat/vB")
-						if (maxFeeRate != -1)
-							span.border-dotted(title="Minimum fee rate", data-bs-toggle="tooltip")
-								+numWithMutedDecimals(new Decimal(minFeeRate).toDP(2).toString())
+						+summaryItem("Fee Rates", "Minimum / Median / Maximum fee rates for transaction expected to be included in the next block.", "sat/B")
+							if (nextBlock.minFeeRate != null)
+								span.border-dotted(title="Minimum fee rate", data-bs-toggle="tooltip")
+									+numWithMutedDecimals(new Decimal(nextBlock.minFeeRate).toDP(2).toString())
 							
-							span.text-muted.fw-light.mx-2 /
+								span.text-muted.fw-light.mx-2 /
 							
-							span.border-dotted(title="Median fee rate", data-bs-toggle="tooltip")
-								+numWithMutedDecimals(new Decimal(medianFeeRate).toDP(2).toString())
+								span.border-dotted(title="Median fee rate", data-bs-toggle="tooltip")
+									+numWithMutedDecimals(new Decimal(nextBlock.medianFeeRate).toDP(2).toString())
 							
-							span.text-muted.fw-light.mx-2 /
+								span.text-muted.fw-light.mx-2 /
 							
-							span.border-dotted(title="Maximum fee rate", data-bs-toggle="tooltip")
-								+numWithMutedDecimals(new Decimal(maxFeeRate).toDP(1).toString())
+								span.border-dotted(title="Maximum fee rate", data-bs-toggle="tooltip")
+									+numWithMutedDecimals(new Decimal(nextBlock.maxFeeRate).toDP(2).toString())
 
-						else
-							span -
+							else
+								span -
 
-					+summaryItem("Total Fees")
-						- var subsidy = coinConfig.blockRewardFunction(blockTemplate.height, global.activeBlockchain);
-						- var totalFees = new Decimal(blockTemplate.coinbasevalue).dividedBy(coinConfig.baseCurrencyUnit.multiplier).minus(subsidy);
+						+summaryItem("Total Fees")
+							+valueDisplay(nextBlock.totalFees)
 
-						+valueDisplay(totalFees)
+						+summaryItem("Size", `The transactions of the next block, out of the maximum block size of ${blockTemplate.sizelimit.toLocaleString()} bytes.`, "B", "Bytes")
+							| #{nextBlock.size.toLocaleString()}
+							small.text-muted.ms-2 (#{new Decimal(nextBlock.size).dividedBy(blockTemplate.sizelimit).times(100).toDP(2)}%)
 
-			if (true)
 				+contentSection(blockTemplate.transactions.length.toLocaleString() + " Transaction" + (blockTemplate.transactions.length == 1 ? "" : "s"))
 					.table-responsive
 						table.table.table-borderless.table-striped.mb-0
@@ -54,13 +57,12 @@ block content
 									th.text-card-highlight.text-uppercase.fw-light ID
 									th.text-end.text-card-highlight.fw-light
 										span.text-uppercase Fee Rate
-										small.ms-1 (sat/vB)
+										small.ms-1 (sat/B)
 
 									th.text-end.text-card-highlight.text-uppercase.fw-light Fee
 									th.text-end.text-card-highlight.fw-light
-										span.text-uppercase Weight
-										small.ms-1 (wu)
-									//th Depends
+										span.text-uppercase Size
+										small.ms-1 (B)
 
 							tbody
 								each tx, txIndex in blockTemplate.transactions
@@ -72,26 +74,18 @@ block content
 											a(href=`./tx/${tx.txid}`) #{utils.ellipsizeMiddle(tx.txid, 16)}
 
 										td.text-end
-											| #{new Decimal(tx.fee).dividedBy(tx.weight).times(4).toDP(2)}
+											| #{new Decimal(tx.fee).dividedBy(tx.size).toDP(2)}
 
-											if (tx.avgFeeRate)
-												span.text-muted.ms-2 (
-													span.border-dotted(title="Effective fee rate, including ancestor transactions", data-bs-toggle="tooltip")
-														span.text-muted #{new Decimal(tx.avgFeeRate).toDP(2)}
-													| )
-											
 
 										td.text-end
 											+valueDisplay(new Decimal(tx.fee).dividedBy(coinConfig.baseCurrencyUnit.multiplier))
 
-										td.text-end #{tx.weight.toLocaleString()}
-										//td #{tx.depends.map(x => `#${(x - 1)}`).join(", ")}
+										td.text-end #{tx.size.toLocaleString()}
 
 
-		+pageTab("JSON")
-			- var x = blockTemplate;
-			- delete x.transactions;
+			+pageTab("JSON")
+				- var templateDetails = Object.assign({}, blockTemplate, {transactions: undefined});
 
-			+contentSection("Template Details")
-				pre
-					code.json #{JSON.stringify(x, null, 4)}
+				+contentSection("Template Details")
+					pre
+						code.json #{JSON.stringify(templateDetails, null, 4)}

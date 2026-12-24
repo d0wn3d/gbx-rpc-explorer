@@ -6,6 +6,7 @@ const buildNormalizingRegexes = (baseUrl) => {
 		{ regex: new RegExp(`^${baseUrl}block-analysis/.*`, "i"), action: "block-analysis" },
 		{ regex: new RegExp(`^${baseUrl}tx/.*`, "i"), action: "transaction" },
 		{ regex: new RegExp(`^${baseUrl}address/.*`, "i"), action: "address" },
+		{ regex: new RegExp(`^${baseUrl}masternode/.*`, "i"), action: "masternode" },
 
 		{ regex: new RegExp(`^${baseUrl}api/blocks-by-height/.*`, "i"), action: "api.blocks-by-height" },
 		{ regex: new RegExp(`^${baseUrl}api/block-headers-by-height/.*`, "i"), action: "api.block-headers-by-height" },
