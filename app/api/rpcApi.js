@@ -4,33 +4,23 @@ const debug = require('debug');
 const debugLog = debug("btcexp:rpc");
 
 const async = require("async");
-const semver = require("semver");
+const Decimal = require("decimal.js");
 
 const utils = require("../utils.js");
 const config = require("../config.js");
 const coins = require("../coins.js");
+const coinConfig = coins[config.coin];
 const statTracker = require("../statTracker.js");
 
-let activeQueueTasks = 0;
 
 const rpcQueue = async.queue(function(task, callback) {
-	activeQueueTasks++;
-	//debugLog("activeQueueTasks: " + activeQueueTasks);
 
 	task.rpcCall(function() {
 		callback();
 
-		activeQueueTasks--;
-		//debugLog("activeQueueTasks: " + activeQueueTasks);
 	});
 
 }, config.rpcConcurrency);
-
-const minRpcVersions = {
-	getblockstats: "0.17.0",
-	getindexinfo: "0.21.0",
-	getdeploymentinfo: "23.0.0"
-};
 
 global.rpcStats = {};
 
@@ -71,26 +61,6 @@ function getMiningInfo() {
 	return getRpcData("getmininginfo");
 }
 
-function getIndexInfo() {
-	if (semver.gte(global.btcNodeSemver, minRpcVersions.getindexinfo)) {
-		return getRpcData("getindexinfo");
-
-	} else {
-		// unsupported
-		return unsupportedPromise(minRpcVersions.getindexinfo);
-	}
-}
-
-function getDeploymentInfo() {
-	if (semver.gte(global.btcNodeSemver, minRpcVersions.getdeploymentinfo)) {
-		return getRpcData("getdeploymentinfo");
-
-	} else {
-		// unsupported
-		return unsupportedPromise(minRpcVersions.getdeploymentinfo);
-	}
-}
-
 function getUptimeSeconds() {
 	return getRpcData("uptime");
 }
@@ -99,8 +69,19 @@ function getPeerInfo() {
 	return getRpcData("getpeerinfo");
 }
 
-function getBlockTemplate() {
-	return getRpcDataWithParams({method:"getblocktemplate", parameters:[{"rules": ["segwit"]}]});
+async function getBlockTemplate() {
+	const blockTemplate = await getRpcDataWithParams({method:"getblocktemplate", parameters:[]});
+	if (!blockTemplate) {
+		// e.g. a node without peers, or one that is still syncing
+		throw new Error("The node has no block template");
+	}
+
+	// the template has neither txids (they equal "hash" here) nor sizes, only the raw data
+	blockTemplate.transactions = blockTemplate.transactions.map(({ data, hash, ...tx }) => {
+		return { txid: hash, size: data.length / 2, ...tx };
+	});
+
+	return blockTemplate;
 }
 
 function getAllMempoolTxids() {
@@ -111,94 +92,20 @@ function getSmartFeeEstimate(mode="CONSERVATIVE", confTargetBlockCount) {
 	return getRpcDataWithParams({method:"estimatesmartfee", parameters:[confTargetBlockCount, mode]});
 }
 
-function getNetworkHashrate(blockCount=144) {
+function getNetworkHashrate(blockCount=coinConfig.blocksPerDay) {
 	return getRpcDataWithParams({method:"getnetworkhashps", parameters:[blockCount]});
 }
 
 function getBlockStats(hash) {
-	if (semver.gte(global.btcNodeSemver, minRpcVersions.getblockstats)) {
-		if (hash == coinConfig.genesisBlockHashesByNetwork[global.activeBlockchain] && coinConfig.genesisBlockStatsByNetwork[global.activeBlockchain]) {
-			return new Promise(function(resolve, reject) {
-				resolve(coinConfig.genesisBlockStatsByNetwork[global.activeBlockchain]);
-			});
-
-		} else {
-			return getRpcDataWithParams({method:"getblockstats", parameters:[hash]});
-		}
-	} else {
-		// unsupported
-		return unsupportedPromise(minRpcVersions.getblockstats);
-	}
+	return getRpcDataWithParams({method:"getblockstats", parameters:[hash]});
 }
 
 function getBlockStatsByHeight(height) {
-	if (semver.gte(global.btcNodeSemver, minRpcVersions.getblockstats)) {
-		if (height == 0 && coinConfig.genesisBlockStatsByNetwork[global.activeBlockchain]) {
-			return new Promise(function(resolve, reject) {
-				resolve(coinConfig.genesisBlockStatsByNetwork[global.activeBlockchain]);
-			});
-			
-		} else {
-			return getRpcDataWithParams({method:"getblockstats", parameters:[height]});
-		}
-	} else {
-		// unsupported
-		return unsupportedPromise(minRpcVersions.getblockstats);
-	}
+	return getRpcDataWithParams({method:"getblockstats", parameters:[height]});
 }
 
-function getUtxoSetSummary(useCoinStatsIndexIfAvailable=true) {
-	if (useCoinStatsIndexIfAvailable && global.getindexinfo && global.getindexinfo.coinstatsindex) {
-		return getRpcDataWithParams({method:"gettxoutsetinfo", parameters:["muhash"]});
-
-	} else {
-		return getRpcData("gettxoutsetinfo");
-	}
-}
-
-function getRawMempool() {
-	return new Promise(function(resolve, reject) {
-		getRpcDataWithParams({method:"getrawmempool", parameters:[false]}).then(function(txids) {
-			let promises = [];
-
-			for (let i = 0; i < txids.length; i++) {
-				let txid = txids[i];
-
-				promises.push(getRawMempoolEntry(txid));
-			}
-
-			Promise.all(promises).then(function(results) {
-				let finalResult = {};
-
-				for (let i = 0; i < results.length; i++) {
-					if (results[i] != null) {
-						finalResult[results[i].txid] = results[i];
-					}
-				}
-
-				resolve(finalResult);
-
-			}).catch(function(err) {
-				reject(err);
-			});
-
-		}).catch(function(err) {
-			reject(err);
-		});
-	});
-}
-
-function getRawMempoolEntry(txid) {
-	return new Promise(function(resolve, reject) {
-		getRpcDataWithParams({method:"getmempoolentry", parameters:[txid]}).then(function(result) {
-			result.txid = txid;
-
-			resolve(result);
-
-		}).catch(function(err) {
-			resolve(null);
-		});
-	});
+function getUtxoSetSummary() {
+	return getRpcData("gettxoutsetinfo");
 }
 
 function getChainTxStats(blockCount, blockhashEnd=null) {
@@ -250,13 +157,13 @@ function getBlockHashByHeight(blockHeight) {
 
 function getBlockByHash(blockHash) {
 	return getRpcDataWithParams({method:"getblock", parameters:[blockHash]})
-		.then(function(block) {
-			return getRawTransaction(block.tx[0], blockHash).then(function(tx) {
-				block.coinbaseTx = tx;
-				block.totalFees = utils.getBlockTotalFeesFromCoinbaseTxAndBlockHeight(tx, block.height);
-				block.miner = utils.identifyMiner(tx, block.height);
-				return block;
-			})
+		.then(async function(block) {
+			block.coinbaseTx = await getRawTransaction(block.tx[0], blockHash);
+			block.totalFees = await getBlockTotalFees(block.coinbaseTx, block.height, blockHash);
+			block.miner = utils.identifyMiner(block.coinbaseTx, block.height);
+
+			return block;
+
 		}).catch(function(err) {
 				// the block is pruned, use `getblockheader` instead
 				debugLog('getblock failed, falling back to getblockheader', blockHash, err);
@@ -268,25 +175,38 @@ function getBlockByHash(blockHash) {
 		})
 }
 
-function getAddress(address) {
-	return getRpcDataWithParams({method:"validateaddress", parameters:[address]});
+// Usually the coinbase transaction tells the fees: they are what it pays on top of the
+// block reward. In a superblock it pays budget proposals as well, so ask the node.
+async function getBlockTotalFees(coinbaseTx, blockHeight, blockHash) {
+	if (coinConfig.isSuperblock(blockHeight, global.activeBlockchain)) {
+		const blockStats = await getBlockStats(blockHash);
+		if (!blockStats) {
+			// the node needs txindex=1 for this
+			return null;
+		}
+
+		return new Decimal(blockStats.totalfee).dividedBy(coinConfig.baseCurrencyUnit.multiplier);
+	}
+
+	return utils.getBlockTotalFeesFromCoinbaseTxAndBlockHeight(coinbaseTx, blockHeight);
+}
+
+async function getAddress(address) {
+	const result = await getRpcDataWithParams({method:"validateaddress", parameters:[address]});
+
+	// 0.16.x also tells whether the address belongs to the node's own wallet. That is nobody else's business.
+	const { isvalid, address: validAddress, scriptPubKey, isscript } = result;
+
+	return isvalid ? { isvalid, address: validAddress, scriptPubKey, isscript } : { isvalid };
 }
 
 function getRawTransaction(txid, blockhash) {
 	return new Promise(function(resolve, reject) {
-		if (coins[config.coin].genesisCoinbaseTransactionIdsByNetwork[global.activeBlockchain] && txid == coins[config.coin].genesisCoinbaseTransactionIdsByNetwork[global.activeBlockchain]) {
-			// copy the "confirmations" field from genesis block to the genesis-coinbase tx
+		if (txid == coinConfig.genesisCoinbaseTransactionIdsByNetwork[global.activeBlockchain]) {
 			getBlockchainInfo().then(function(blockchainInfoResult) {
-				let result = coins[config.coin].genesisCoinbaseTransactionsByNetwork[global.activeBlockchain];
-				result.confirmations = blockchainInfoResult.blocks;
+				let result = coinConfig.genesisCoinbaseTransactionsByNetwork[global.activeBlockchain];
 
-				// hack: default regtest node returns "0" for number of blocks, despite including a genesis block;
-				// to display this block without errors, tag it with 1 confirmation
-				if (global.activeBlockchain == "regtest" && result.confirmations == 0) {
-					result.confirmations = 1;
-				}
-
-				resolve(result);
+				resolve({ ...result, confirmations: blockchainInfoResult.blocks + 1 });
 
 			}).catch(function(err) {
 				reject(err);
@@ -303,7 +223,7 @@ function getRawTransaction(txid, blockhash) {
 
 			}).catch(function(err) {
 				if (!global.txindexAvailable) {
-					noTxIndexTransactionLookup(txid, !!blockhash).then(resolve, reject);
+					noTxIndexTransactionLookup(txid, blockhash).then(resolve, reject);
 				} else {
 					reject(err);
 				}
@@ -312,51 +232,22 @@ function getRawTransaction(txid, blockhash) {
 	});
 }
 
-async function noTxIndexTransactionLookup(txid, walletOnly) {
-	// Try looking up with an external Electrum server, using 'get_confirmed_blockhash'.
-	// This is only available in Electrs and requires enabling BTCEXP_ELECTRUM_TXINDEX.
-	if (!walletOnly && (config.addressApi == "electrum" || config.addressApi == "electrumx") && config.electrumTxIndex) {
-		try {
-			let blockhash = await electrumAddressApi.lookupTxBlockHash(txid);
-
-			return await getRawTransaction(txid, blockhash);
-
-		} catch (err) {
-			debugLog(`Electrs blockhash lookup failed for ${txid}:`, err);
-		}
-	}
-
-	// Try looking up in wallet transactions
-	for (let wallet of await listWallets()) {
-		try { return await getWalletTransaction(wallet, txid); }
-		catch (_) {}
-	}
-
+async function noTxIndexTransactionLookup(txid, blockhash) {
 	// Try looking up in recent blocks
-	if (!walletOnly) {
+	if (!blockhash) {
 		let tip_height = await getRpcDataWithParams({method:"getblockcount", parameters:[]});
 		for (let height=tip_height; height>Math.max(tip_height - config.noTxIndexSearchDepth, 0); height--) {
-			let blockhash = await getRpcDataWithParams({method:"getblockhash", parameters:[height]});
-			try { return await getRawTransaction(txid, blockhash); }
-			catch (_) {}
+			let recentBlockhash = await getRpcDataWithParams({method:"getblockhash", parameters:[height]});
+			try {
+				return await getRawTransaction(txid, recentBlockhash);
+
+			} catch (_) {
+				// not in this block
+			}
 		}
 	}
 
-	throw new Error(`The requested tx ${txid} cannot be found in wallet transactions, mempool transactions, or recently confirmed transactions`)
-}
-
-function listWallets() {
-	return getRpcDataWithParams({method:"listwallets", parameters:[]})
-}
-
-async function getWalletTransaction(wallet, txid) {
-	global.rpcClient.wallet = wallet;
-	try {
-		return await getRpcDataWithParams({method:"gettransaction", parameters:[ txid, true, true ]})
-			.then(wtx => ({ ...wtx, ...wtx.decoded, decoded: null }))
-	} finally {
-		global.rpcClient.wallet = null;
-	}
+	throw new Error(`The requested tx ${txid} cannot be found in mempool transactions or recently confirmed transactions`)
 }
 
 function getUtxo(txid, outputIndex) {
@@ -382,54 +273,34 @@ function getUtxo(txid, outputIndex) {
 	});
 }
 
-function getMempoolTxDetails(txid, includeAncDec=true) {
-	let promises = [];
-
-	let mempoolDetails = {};
-
-	promises.push(new Promise(function(resolve, reject) {
-		getRpcDataWithParams({method:"getmempoolentry", parameters:[txid]}).then(function(result) {
-			mempoolDetails.entry = result;
-
-			resolve();
-
-		}).catch(function(err) {
-			reject(err);
-		});
-	}));
-
-	if (includeAncDec) {
-		promises.push(new Promise(function(resolve, reject) {
-			getRpcDataWithParams({method:"getmempoolancestors", parameters:[txid]}).then(function(result) {
-				mempoolDetails.ancestors = result;
-
-				resolve();
-
-			}).catch(function(err) {
-				reject(err);
-			});
-		}));
-
-		promises.push(new Promise(function(resolve, reject) {
-			getRpcDataWithParams({method:"getmempooldescendants", parameters:[txid]}).then(function(result) {
-				mempoolDetails.descendants = result;
-
-				resolve();
-
-			}).catch(function(err) {
-				reject(err);
-			});
-		}));
+async function getMempoolTxDetails(txid, includeAncDec=true) {
+	const entry = await getRpcDataWithParams({method:"getmempoolentry", parameters:[txid]});
+	if (!entry) {
+		throw new Error(`Transaction ${txid} is not in the mempool`);
 	}
 
-	return new Promise(function(resolve, reject) {
-		Promise.all(promises).then(function() {
-			resolve(mempoolDetails);
+	// 0.16.x has no "fees" object. There the ancestor and descendant fees are in satoshis, the others in GBX.
+	if (!entry.fees) {
+		const satsToGbx = (sats) => new Decimal(sats).dividedBy(coinConfig.baseCurrencyUnit.multiplier).toNumber();
 
-		}).catch(function(err) {
-			reject(err);
-		});
-	});
+		entry.fees = {
+			base: entry.fee,
+			modified: entry.modifiedfee,
+			ancestor: satsToGbx(entry.ancestorfees),
+			descendant: satsToGbx(entry.descendantfees)
+		};
+	}
+
+	const mempoolDetails = { entry: entry };
+
+	if (includeAncDec) {
+		[ mempoolDetails.ancestors, mempoolDetails.descendants ] = await Promise.all([
+			getRpcDataWithParams({method:"getmempoolancestors", parameters:[txid]}),
+			getRpcDataWithParams({method:"getmempooldescendants", parameters:[txid]})
+		]);
+	}
+
+	return mempoolDetails;
 }
 
 function getTxOut(txid, vout) {
@@ -442,6 +313,69 @@ function getHelp() {
 
 function getRpcMethodHelp(methodName) {
 	return getRpcDataWithParams({method:"help", parameters:[methodName]});
+}
+
+// Needs addressindex=1. The node returns an error (here: null) when it has no such index.
+function getAddressBalance(address) {
+	return getRpcDataWithParams({method:"getaddressbalance", parameters:[{"addresses": [address]}]});
+}
+
+function getAddressTxids(address) {
+	return getRpcDataWithParams({method:"getaddresstxids", parameters:[{"addresses": [address]}]});
+}
+
+function getAddressMempool(address) {
+	return getRpcDataWithParams({method:"getaddressmempool", parameters:[{"addresses": [address]}]});
+}
+
+// keyed by collateral ("txid-index")
+function getMasternodeList() {
+	return getRpcDataWithParams({method:"masternodelist", parameters:["json"]});
+}
+
+function getMasternodeCount() {
+	return getRpcDataWithParams({method:"masternode", parameters:["count"]});
+}
+
+async function getMasternode(proTxHash) {
+	const masternode = await getRpcDataWithParams({method:"protx", parameters:["info", proTxHash]});
+
+	if (masternode) {
+		// says which of the keys are in the node's own wallet
+		delete masternode.wallet;
+	}
+
+	return masternode;
+}
+
+function getGovernanceInfo() {
+	return getRpcData("getgovernanceinfo");
+}
+
+function getSuperblockBudget(height) {
+	return getRpcDataWithParams({method:"getsuperblockbudget", parameters:[height]});
+}
+
+function getGovernanceProposals() {
+	return getRpcDataWithParams({method:"gobject", parameters:["list", "all", "proposals"]});
+}
+
+function getSporks() {
+	return getRpcDataWithParams({method:"spork", parameters:["active"]});
+}
+
+// null as long as no block has been locked
+async function getBestChainLock() {
+	try {
+		return await getRpcData("getbestchainlock");
+
+	} catch (err) {
+		if (err.message && err.message.includes("Unable to find any chainlock")) {
+			return null;
+		}
+
+		throw err;
+	}
 }
 
 
@@ -570,12 +504,6 @@ function getRpcDataWithParams(request, verifyingConnection=false) {
 	});
 }
 
-function unsupportedPromise(minRpcVersionNeeded) {
-	return new Promise(function(resolve, reject) {
-		resolve({success:false, error:"Unsupported", minRpcVersionNeeded:minRpcVersionNeeded});
-	});
-}
-
 function logStats(cmd, hasParams, dt, success) {
 	if (!global.rpcStats[cmd]) {
 		global.rpcStats[cmd] = {count:0, withParams:0, time:0, successes:0, failures:0};
@@ -609,20 +537,17 @@ module.exports = {
 	getRpcDataWithParams: getRpcDataWithParams,
 
 	getBlockchainInfo: getBlockchainInfo,
-	getDeploymentInfo: getDeploymentInfo,
 	getBlockCount: getBlockCount,
 	getNetworkInfo: getNetworkInfo,
 	getNetTotals: getNetTotals,
 	getMempoolInfo: getMempoolInfo,
 	getAllMempoolTxids: getAllMempoolTxids,
 	getMiningInfo: getMiningInfo,
-	getIndexInfo: getIndexInfo,
 	getBlockByHeight: getBlockByHeight,
 	getBlockByHash: getBlockByHash,
 	getRawTransaction: getRawTransaction,
 	getUtxo: getUtxo,
 	getMempoolTxDetails: getMempoolTxDetails,
-	getRawMempool: getRawMempool,
 	getUptimeSeconds: getUptimeSeconds,
 	getHelp: getHelp,
 	getRpcMethodHelp: getRpcMethodHelp,
@@ -640,5 +565,16 @@ module.exports = {
 	getTxOut: getTxOut,
 	getBlockTemplate: getBlockTemplate,
 
-	minRpcVersions: minRpcVersions
+	getAddressBalance: getAddressBalance,
+	getAddressTxids: getAddressTxids,
+	getAddressMempool: getAddressMempool,
+	getMasternodeList: getMasternodeList,
+	getMasternodeCount: getMasternodeCount,
+	getMasternode: getMasternode,
+	getGovernanceInfo: getGovernanceInfo,
+	getSuperblockBudget: getSuperblockBudget,
+	getGovernanceProposals: getGovernanceProposals,
+	getSporks: getSporks,
+	getBestChainLock: getBestChainLock,
+	getBlockTotalFees: getBlockTotalFees
 };

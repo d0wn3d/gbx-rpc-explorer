@@ -1,0 +1,64 @@
+name: Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test against GoByte Core 0.16.2.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOBYTE_URL: https://github.com/gobytecoin/gobyte/releases/download/v0.16.2.2/gobytecore-0.16.2-x86_64-linux-gnu.tar.gz
+      GOBYTE_SHA256: 4666d0906a57cef8830a2d25a3f19c6f8b5bbea0b037a45cc1254d353df33bd7
+      GOBYTE_HASH: git+https://github.com/d0wn3d/gobyte_hash@7698b3cfe88458a33022bdca46cdeddc4a5b6beb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: npm-shrinkwrap.json
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint && shellcheck test/regtest/regtest.sh
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Install GoByte Core and the NeoScrypt module
+        run: |
+          curl --silent --show-error --fail --location --output "$RUNNER_TEMP/gobyte.tar.gz" "$GOBYTE_URL"
+          echo "$GOBYTE_SHA256  $RUNNER_TEMP/gobyte.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/gobyte"
+          tar -xzf "$RUNNER_TEMP/gobyte.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/gobyte"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install "$GOBYTE_HASH"
+
+      - name: Test the pages, the API and the RPC limits
+        run: |
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          export GOBYTED="$RUNNER_TEMP/gobyte/bin/gobyted"
+          npm run test:regtest
+
+  docker:
+    name: Build the Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: docker build -t gbx-rpc-explorer .
+      - run: docker run --rm gbx-rpc-explorer node bin/cli.js --help

@@ -10,11 +10,8 @@ const debugErrorVerboseLog = debug("btcexp:errorVerbose");
 const Decimal = require("decimal.js");
 const axios = require("axios");
 const qrcode = require("qrcode");
-const bs58check = require("bs58check");
 const ecc = require('tiny-secp256k1');
 const { BIP32Factory } = require('bip32');
-const moment = require("moment");
-const { bech32, bech32m } = require("bech32");
 
 // You must wrap a tiny-secp256k1 compatible implementation
 const bip32 = BIP32Factory(ecc);
@@ -69,7 +66,7 @@ const crawlerBotUserAgentStrings = {
 	"scrapy": new RegExp("Scrapy", "i"),
 };
 
-const ipMemoryCache = {};
+let ipMemoryCache = {};
 
 let ipRedisCache = null;
 if (redisCache.active) {
@@ -102,7 +99,7 @@ setInterval(() => {
 	if (ipMemoryCacheNewItems) {
 		try {
 			if (!fs.existsSync(config.filesystemCacheDir)){
-				fs.mkdirSync(config.filesystemCacheDir);
+				fs.mkdirSync(config.filesystemCacheDir, { recursive: true });
 			}
 
 			debugLog(`Saved updated ip address cache`);
@@ -154,19 +151,6 @@ const ipCache = {
 };
 
 
-
-function redirectToConnectPageIfNeeded(req, res) {
-	if (!req.session.host) {
-		req.session.redirectUrl = req.originalUrl;
-		
-		res.redirect("/");
-		res.end();
-		
-		return true;
-	}
-	
-	return false;
-}
 
 function formatHex(hex, outputFormat="utf8") {
 	return Buffer.from(hex, "hex").toString(outputFormat);
@@ -268,7 +252,7 @@ function formatCurrencyAmountWithForcedDecimalPlaces(amount, formatType, forcedD
 			// dynamic, based on the value - if any of the 4 least-significant digits
 			// are non-zero (i.e. sat-value is NOT evenly divisible by 10,000), then
 			// no stripping is performed, otherwise it is performed, to preserve some
-			// of the UX benefit of larger, "even" amounts (e.g. 0.1BTC).
+			// of the UX benefit of larger, "even" amounts (e.g. 0.1GBX).
 			let trailingZeroesStrippedStr = baseStr.replace(/0+$/, "");
 			if (baseStr.length - trailingZeroesStrippedStr.length >= 4) {
 				baseStr = trailingZeroesStrippedStr
@@ -307,7 +291,7 @@ function formatCurrencyAmountWithForcedDecimalPlaces(amount, formatType, forcedD
 		if (global.exchangeRates != null && global.exchangeRates[currencyType.id] != null) {
 			dec = dec.times(global.exchangeRates[currencyType.id]);
 
-			let baseStr = addThousandsSeparators(dec.toDecimalPlaces(decimalPlaces));
+			let baseStr = addThousandsSeparators(exchangedAmountString(dec, decimalPlaces));
 
 			return {val:baseStr, currencyUnit:currencyType.name, simpleVal:baseStr, intVal:parseInt(dec)};
 
@@ -335,60 +319,24 @@ function addThousandsSeparators(x) {
 	return parts.join(".");
 }
 
-function satoshisPerUnitOfLocalCurrency(localCurrency) {
-	if (global.exchangeRates != null) {
-		let exchangeType = localCurrency;
-
-		if (!global.exchangeRates[localCurrency]) {
-			// if current display currency is a native unit, default to USD for exchange values
-			exchangeType = "usd";
-		}
-
-		let dec = new Decimal(1);
-		let one = new Decimal(1);
-		dec = dec.times(global.exchangeRates[exchangeType]);
-		
-		// USD/BTC -> BTC/USD
-		dec = one.dividedBy(dec);
-
-		let unitName = coins[config.coin].baseCurrencyUnit.name;
-		let satCurrencyType = global.currencyTypes["sat"];
-		let localCurrencyType = global.currencyTypes[localCurrency];
-
-		// BTC/USD -> sat/USD
-		dec = dec.times(satCurrencyType.multiplier);
-
-		let exchangedAmt = parseInt(dec);
-
-		return {amt:addThousandsSeparators(exchangedAmt),amtRaw:exchangedAmt, unit:`sat/${localCurrencyType.symbol}`}
+// One GBX is worth a small fraction of a cent, so amounts below 1 keep their first three
+// significant digits instead of being rounded to 0.00.
+function exchangedAmountString(exchangedAmount, decimalPlaces) {
+	if (exchangedAmount.isZero() || exchangedAmount.abs() >= 1) {
+		return exchangedAmount.toFixed(decimalPlaces);
 	}
 
-	return null;
+	return exchangedAmount.toSignificantDigits(3).toFixed();
 }
 
-function getExchangedCurrencyFormatData(amount, exchangeType, includeUnit=true) {
+function getExchangedCurrencyFormatData(amount, exchangeType) {
 	if (global.exchangeRates != null && global.exchangeRates[exchangeType.toLowerCase()] != null) {
-		let dec = new Decimal(amount);
-		dec = dec.times(global.exchangeRates[exchangeType.toLowerCase()]);
-		let exchangedAmt = parseFloat(Math.round(dec * 100) / 100).toFixed(2);
+		const exchangedAmount = new Decimal(amount).times(global.exchangeRates[exchangeType.toLowerCase()]);
 
 		return {
 			symbol: global.currencySymbols[exchangeType],
-			value: addThousandsSeparators(exchangedAmt),
+			value: addThousandsSeparators(exchangedAmountString(exchangedAmount, 2)),
 			unit: exchangeType
-		}
-		
-	} else if (exchangeType == "au") {
-		if (global.exchangeRates != null && global.goldExchangeRates != null) {
-			let dec = new Decimal(amount);
-			dec = dec.times(global.exchangeRates.usd).dividedBy(global.goldExchangeRates.usd);
-			let exchangedAmt = parseFloat(Math.round(dec * 100) / 100).toFixed(2);
-
-			return {
-				symbol: "AU",
-				value: addThousandsSeparators(exchangedAmt),
-				unit: "oz"
-			}
 		}
 	}
 
@@ -397,29 +345,15 @@ function getExchangedCurrencyFormatData(amount, exchangeType, includeUnit=true) 
 
 function formatExchangedCurrency(amount, exchangeType, decimals=2) {
 	if (global.exchangeRates != null && global.exchangeRates[exchangeType.toLowerCase()] != null) {
-		let dec = new Decimal(amount);
-		dec = dec.times(global.exchangeRates[exchangeType.toLowerCase()]);
-		let exchangedAmt = parseFloat(Math.round(dec * 100) / 100).toFixed(decimals);
+		const exchangedAmount = new Decimal(amount).times(global.exchangeRates[exchangeType.toLowerCase()]);
+		const valRaw = exchangedAmountString(exchangedAmount, decimals);
 
 		return {
-			val: addThousandsSeparators(exchangedAmt),
+			val: addThousandsSeparators(valRaw),
 			symbol: global.currencyTypes[exchangeType].symbol,
 			unit: exchangeType,
-			valRaw: exchangedAmt
+			valRaw: valRaw
 		};
-	} else if (exchangeType == "au") {
-		if (global.exchangeRates != null && global.goldExchangeRates != null) {
-			let dec = new Decimal(amount);
-			dec = dec.times(global.exchangeRates.usd).dividedBy(global.goldExchangeRates.usd);
-			let exchangedAmt = parseFloat(Math.round(dec * 100) / 100).toFixed(decimals);
-
-			return {
-				val: addThousandsSeparators(exchangedAmt),
-				unit: "oz",
-				symbol: "AU",
-				valRaw: exchangedAmt
-			};
-		}
 	}
 
 	return "";
@@ -540,16 +474,6 @@ function summarizeDuration(duration, options={}) {
 	return str;
 }
 
-function logMemoryUsage() {
-	let mbUsed = process.memoryUsage().heapUsed / 1024 / 1024;
-	mbUsed = Math.round(mbUsed * 100) / 100;
-
-	let mbTotal = process.memoryUsage().heapTotal / 1024 / 1024;
-	mbTotal = Math.round(mbTotal * 100) / 100;
-
-	//debugLog("memoryUsage: heapUsed=" + mbUsed + ", heapTotal=" + mbTotal + ", ratio=" + parseInt(mbUsed / mbTotal * 100));
-}
-
 function identifyMiner(coinbaseTx, blockHeight) {
 	if (coinbaseTx == null || coinbaseTx.vin == null || coinbaseTx.vin.length == 0) {
 		return null;
@@ -629,6 +553,42 @@ function identifyMiner(coinbaseTx, blockHeight) {
 	return null;
 }
 
+const specialTxTypes = {
+	1: { name: "Masternode Registration", payloadKey: "proRegTx" },
+	2: { name: "Masternode Service Update", payloadKey: "proUpServTx" },
+	3: { name: "Masternode Registrar Update", payloadKey: "proUpRegTx" },
+	4: { name: "Masternode Revocation", payloadKey: "proUpRevTx" },
+	5: { name: "Coinbase", payloadKey: "cbTx" },
+	6: { name: "Quorum Commitment", payloadKey: "qcTx" }
+};
+
+// name and payload of a special transaction, null for the ordinary ones
+function getSpecialTxInfo(tx) {
+	if (!tx || !tx.type) {
+		return null;
+	}
+
+	const specialTxType = specialTxTypes[tx.type];
+	if (!specialTxType) {
+		return { name: `Special Transaction (type ${tx.type})`, payload: null, proTxHash: null };
+	}
+
+	const payload = tx[specialTxType.payloadKey] || null;
+
+	return {
+		name: specialTxType.name,
+		payload: payload,
+
+		// a masternode is known by the id of the transaction that registered it
+		proTxHash: tx.type == 1 ? tx.txid : ((payload && payload.proTxHash) || null)
+	};
+}
+
+// quorum commitments have no inputs at all
+function isCoinbaseTx(tx) {
+	return tx.vin.length > 0 && tx.vin[0].coinbase != null;
+}
+
 function getTxTotalInputOutputValues(tx, txInputs, blockHeight) {
 	let totalInputValue = new Decimal(0);
 	let totalOutputValue = new Decimal(0);
@@ -674,6 +634,10 @@ function getBlockTotalFeesFromCoinbaseTxAndBlockHeight(coinbaseTx, blockHeight) 
 		return 0;
 	}
 
+	if (coinConfig.genesisCoinbaseTransactionIdsByNetwork[global.activeBlockchain] == coinbaseTx.txid) {
+		return new Decimal(0);
+	}
+
 	let blockReward = coinConfig.blockRewardFunction(blockHeight, global.activeBlockchain);
 
 	let totalOutput = new Decimal(0);
@@ -684,49 +648,12 @@ function getBlockTotalFeesFromCoinbaseTxAndBlockHeight(coinbaseTx, blockHeight) 
 		}
 	}
 
-	if (blockReward < 1e-8 || blockReward == null) {
-		return totalOutput;
-		
-	} else {
-		return totalOutput.minus(new Decimal(blockReward));
-	}
+	return totalOutput.minus(blockReward);
 }
 
+// All rewards up to this height. The budget payouts are missing here: only the superblocks tell them.
 function estimatedSupply(height) {
-	const checkpoint = coinConfig.utxoSetCheckpointsByNetwork[global.activeBlockchain];
-
-	let checkpointHeight = 0;
-	let checkpointSupply = new Decimal(50);
-
-	if (checkpoint && checkpoint.height <= height) {
-		//console.log("using checkpoint");
-		checkpointHeight = checkpoint.height;
-		checkpointSupply = new Decimal(checkpoint.total_amount);
-	}
-
-	let halvingBlockInterval = coinConfig.halvingBlockIntervalsByNetwork[global.activeBlockchain];
-
-	let supply = checkpointSupply;
-
-	let i = checkpointHeight;
-	while (i < height) {
-		let nextHalvingHeight = halvingBlockInterval * Math.floor(i / halvingBlockInterval) + halvingBlockInterval;
-		
-		if (height < nextHalvingHeight) {
-			let heightDiff = height - i;
-
-			//console.log(`adding(${heightDiff}): ` + new Decimal(heightDiff).times(coinConfig.blockRewardFunction(i, global.activeBlockchain)));
-			return supply.plus(new Decimal(heightDiff).times(coinConfig.blockRewardFunction(i, global.activeBlockchain)));
-		}
-
-		let heightDiff = nextHalvingHeight - i;
-
-		supply = supply.plus(new Decimal(heightDiff).times(coinConfig.blockRewardFunction(i, global.activeBlockchain)));
-		
-		i += heightDiff;
-	}
-
-	return supply;
+	return coinConfig.mintedSupply(height, global.activeBlockchain);
 }
 
 async function refreshExchangeRates() {
@@ -753,32 +680,6 @@ async function refreshExchangeRates() {
 		}
 	}
 
-	if (coins[config.coin].goldExchangeRateData) {
-		if (process.env.NODE_ENV == "local") {
-			global.goldExchangeRates = {usd: 1731.2};
-			global.goldExchangeRatesUpdateTime = new Date();
-
-			debugLog("Using DEBUG gold exchange rates: " + JSON.stringify(global.goldExchangeRates) + " starting at " + global.goldExchangeRatesUpdateTime);
-
-		} else {
-			try {
-				const response = await axios.get(coins[config.coin].goldExchangeRateData.jsonUrl);
-
-				let exchangeRates = coins[config.coin].goldExchangeRateData.responseBodySelectorFunction(response.data);
-				if (exchangeRates != null) {
-					global.goldExchangeRates = exchangeRates;
-					global.goldExchangeRatesUpdateTime = new Date();
-
-					debugLog("Using gold exchange rates: " + JSON.stringify(global.goldExchangeRates) + " starting at " + global.goldExchangeRatesUpdateTime);
-
-				} else {
-					debugLog("Unable to get gold exchange rate data");
-				}
-			} catch (err) {
-				logError("34082yt78yewewe", err);
-			}
-		}
-	}
 }
 
 // Uses ipstack.com API
@@ -1067,9 +968,6 @@ function outputTypeAbbreviation(outputType) {
 		"multisig": "P2MS",
 		"pubkeyhash": "P2PKH",
 		"scripthash": "P2SH",
-		"witness_v0_keyhash": "P2WPKH",
-		"witness_v0_scripthash": "P2WSH",
-		"witness_v1_taproot": "P2TR",
 		"nonstandard": "nonstandard",
 		"nulldata": "nulldata"
 	};
@@ -1088,9 +986,6 @@ function outputTypeName(outputType) {
 		"multisig": "Pay to MultiSig",
 		"pubkeyhash": "Pay to Public Key Hash",
 		"scripthash": "Pay to Script Hash",
-		"witness_v0_keyhash": "Witness, v0 Key Hash",
-		"witness_v0_scripthash": "Witness, v0 Script Hash",
-		"witness_v1_taproot": "Witness, v1 Taproot",
 		"nonstandard": "Non-Standard",
 		"nulldata": "Null Data"
 	};
@@ -1216,7 +1111,7 @@ const fileCache = (cacheDir, cacheName, cacheVersion=1) => {
 		},
 		writeJson: (obj) => {
 			if (!fs.existsSync(cacheDir)) {
-				fs.mkdirSync(cacheDir);
+				fs.mkdirSync(cacheDir, { recursive: true });
 			}
 
 			fs.writeFileSync(filepath, JSON.stringify(obj, null, 4));
@@ -1247,12 +1142,6 @@ function objectProperties(obj) {
 
 function objHasProperty(obj, name) {
 	return Object.prototype.hasOwnProperty.call(obj, name);
-}
-
-function iterateProperties(obj, action) {
-	for (const [key, value] of Object.entries(obj)) {
-		action([key, value]);
-	}
 }
 
 function stringifySimple(object) {
@@ -1302,73 +1191,18 @@ function getVoutAddresses(vout) {
 	return [];
 }
 
-const xpubPrefixes = new Map([
-	['xpub', '0488b21e'],
-	['ypub', '049d7cb2'],
-	['Ypub', '0295b43f'],
-	['zpub', '04b24746'],
-	['Zpub', '02aa7ed3'],
-	['tpub', '043587cf'],
-	['upub', '044a5262'],
-	['Upub', '024289ef'],
-	['vpub', '045f1cf6'],
-	['Vpub', '02575483'],
-]);
-
-const bip32TestnetNetwork = {
-	messagePrefix: '\x18Bitcoin Signed Message:\n',
-	bech32: 'tb',
-	bip32: {
-		public: 0x043587cf,
-		private: 0x04358394,
-	},
-	pubKeyHash: 0x6f,
-	scriptHash: 0xc4,
-	wif: 0xEF,
-};
-
-// ref: https://github.com/ExodusMovement/xpub-converter/blob/master/src/index.js
-function xpubChangeVersionBytes(xpub, targetFormat) {
-	if (!xpubPrefixes.has(targetFormat)) {
-		throw new Error("Invalid target version");
-	}
-
-	// trim whitespace
-	xpub = xpub.trim();
-
-	let data = bs58check.default.decode(xpub);
-	data = data.slice(4);
-	data = Buffer.concat([Buffer.from(xpubPrefixes.get(targetFormat), 'hex'), data]);
-
-	return bs58check.default.encode(data);
+function addressNetwork() {
+	return coinConfig.networkPrefixesByNetwork[global.activeBlockchain];
 }
 
-// HD wallet addresses
-function bip32Addresses(extPubkey, addressType, account, limit=10, offset=0) {
-	let network = null;
-	if (!extPubkey.match(/^(xpub|ypub|zpub|Ypub|Zpub).*$/)) {
-		network = bip32TestnetNetwork;
-	}
-
-	let bip32object = bip32.fromBase58(extPubkey, network);
+// HD wallet addresses (P2PKH, the only kind that GoByte wallets derive)
+function bip32Addresses(extPubkey, account, limit=10, offset=0) {
+	const network = addressNetwork();
+	const bip32object = bip32.fromBase58(extPubkey, network).derive(account);
 
 	let addresses = [];
 	for (let i = offset; i < (offset + limit); i++) {
-		let bip32Child = bip32object.derive(account).derive(i);
-		let publicKey = bip32Child.publicKey;
-
-		if (addressType == "p2pkh") {
-			addresses.push(bitcoinjs.payments.p2pkh({ pubkey: publicKey, network: network }).address);
-
-		} else if (addressType == "p2sh(p2wpkh)") {
-			addresses.push(bitcoinjs.payments.p2sh({ redeem: bitcoinjs.payments.p2wpkh({ pubkey: publicKey, network: network })}).address);
-
-		} else if (addressType == "p2wpkh") {
-			addresses.push(bitcoinjs.payments.p2wpkh({ pubkey: publicKey, network: network }).address);
-
-		} else {
-			throw new Error(`Unknown address type: "${addressType}" (should be one of ["p2pkh", "p2sh(p2wpkh)", "p2wpkh"])`)
-		}
+		addresses.push(bitcoinjs.payments.p2pkh({ pubkey: bip32object.derive(i).publicKey, network: network }).address);
 	}
 
 	return addresses;
@@ -1394,185 +1228,46 @@ function expressRequestToJson(req) {
 	};
 }
 
-function difficultyAdjustmentEstimates(eraStartBlockHeader, currentBlockHeader) {
-	let difficultyPeriod = parseInt(Math.floor(currentBlockHeader.height / coinConfig.difficultyAdjustmentBlockCount));
-	let blocksUntilDifficultyAdjustment = ((difficultyPeriod + 1) * coinConfig.difficultyAdjustmentBlockCount) - currentBlockHeader.height;
-
-	let heightDiff = currentBlockHeader.height - eraStartBlockHeader.height;
-	let blockCount = heightDiff + 1;
-	let timeDiff = currentBlockHeader.mediantime - eraStartBlockHeader.mediantime;
-	let timePerBlock = timeDiff / heightDiff;
-	let timePerBlockDuration = moment.duration(timePerBlock * 1000);
-	let daysUntilAdjustment = new Decimal(blocksUntilDifficultyAdjustment).times(timePerBlock).dividedBy(60 * 60 * 24);
-	let hoursUntilAdjustment = new Decimal(blocksUntilDifficultyAdjustment).times(timePerBlock).dividedBy(60 * 60);
-	let duaDP1 = daysUntilAdjustment.toDP(1);
-	let daysUntilAdjustmentStr = daysUntilAdjustment > 1 ? `~${duaDP1} day${duaDP1 == "1" ? "" : "s"}` : "< 1 day";
-	let hoursUntilAdjustmentStr = hoursUntilAdjustment > 1 ? `~${hoursUntilAdjustment.toDP(0)} hr${hoursUntilAdjustment.toDP(1) == "1" ? "" : "s"}` : "< 1 hr";
-	let nowTime = new Date().getTime() / 1000;
-	let dt = nowTime - eraStartBlockHeader.time;
-	let timePerBlock2 = dt / heightDiff;
-	let predictedBlockCount = dt / coinConfig.targetBlockTimeSeconds;
-
-	let blockRatioPercent = new Decimal(blockCount / predictedBlockCount).times(100);
-	if (blockRatioPercent > 400) {
-		blockRatioPercent = new Decimal(400);
-	}
-	if (blockRatioPercent < 25) {
-		blockRatioPercent = new Decimal(25);
-	}
-
-
-	let diffAdjPercent = blockRatioPercent.minus(new Decimal(100));
-	let diffAdjText = `Blocks during the current difficulty epoch have taken this long, on average, to be mined. If this pace continues, then in ${blocksUntilDifficultyAdjustment.toLocaleString()} block${blocksUntilDifficultyAdjustment == 1 ? "" : "s"} (${daysUntilAdjustmentStr}) the difficulty will adjust upward: +${diffAdjPercent.toDP(1)}%`;
-	let diffAdjSign = "+";
-	let textColorClass = "text-success";
-
-	if (predictedBlockCount > blockCount) {
-		diffAdjPercent = new Decimal(100).minus(blockRatioPercent).times(-1);
-		diffAdjText = `Blocks during the current difficulty epoch have taken this long, on average, to be mined. If this pace continues, then in ${blocksUntilDifficultyAdjustment.toLocaleString()} block${blocksUntilDifficultyAdjustment == 1 ? "" : "s"} (${daysUntilAdjustmentStr}) the difficulty will adjust downward: -${diffAdjPercent.toDP(1)}%`;
-		diffAdjSign = "-";
-		textColorClass = "text-danger";
-	}
+// The difficulty changes with every block, so only the target block time tells how long it takes.
+function nextRewardReductionEstimates(blockHeight) {
+	const chain = global.activeBlockchain;
+	const reductionHeight = coinConfig.nextRewardReductionHeight(blockHeight, chain);
+	const blocksLeft = reductionHeight - blockHeight;
+	const secondsLeft = blocksLeft * coinConfig.targetBlockTimeSeconds;
 
 	return {
-		estimateAvailable: blockCount > 30 && !isNaN(diffAdjPercent),
-
-		blockCount: blockCount,
-		blocksLeft: blocksUntilDifficultyAdjustment,
-		daysLeftStr: daysUntilAdjustmentStr,
-		timeLeftStr: (daysUntilAdjustment < 1 ? hoursUntilAdjustmentStr : daysUntilAdjustmentStr),
-		calculationBlockCount: heightDiff,
-		currentEpoch: difficultyPeriod,
-
-		delta: diffAdjPercent,
-		sign: diffAdjSign,
-
-		timePerBlock: timePerBlock,
-		firstBlockTime: eraStartBlockHeader.time,
-		nowTime: nowTime,
-		dt: dt,
-		predictedBlockCount: predictedBlockCount,
-
-		//nameDesc: `Estimate for the difficulty adjustment that will occur in ${blocksUntilDifficultyAdjustment.toLocaleString()} block${blocksUntilDifficultyAdjustment == 1 ? "" : "s"} (${daysUntilAdjustmentStr}). This is calculated using the average block time over the last ${heightDiff} block(s). This estimate becomes more reliable as the difficulty epoch nears its end.`,
+		blockHeight: blockHeight,
+		reductionInterval: coinConfig.rewardReductionInterval(chain),
+		reductionCount: coinConfig.rewardReductionCount(blockHeight, chain),
+		reductionHeight: reductionHeight,
+		blocksLeft: blocksLeft,
+		secondsLeft: secondsLeft,
+		estimatedDate: new Date(Date.now() + secondsLeft * 1000),
+		currentReward: coinConfig.blockRewardFunction(blockHeight, chain),
+		nextReward: coinConfig.blockRewardFunction(reductionHeight, chain)
 	};
 }
 
-function nextHalvingEstimates(eraStartBlockHeader, currentBlockHeader, difficultyAdjustmentDataArg=null) {
-	let blockCount = currentBlockHeader.height;
-	let halvingBlockInterval = coinConfig.halvingBlockIntervalsByNetwork[global.activeBlockchain];
-	let halvingCount = parseInt(blockCount / halvingBlockInterval);
-	let nextHalvingIndex = halvingCount + 1;
-	let targetBlockTimeSeconds = coinConfig.targetBlockTimeSeconds;
-	let nextHalvingBlock = (halvingBlockInterval * nextHalvingIndex);
-	let blocksUntilNextHalving = nextHalvingBlock - blockCount;
-	
-	let terminalHalvingCount = coinConfig.terminalHalvingCountByNetwork[global.activeBlockchain];
-	if (nextHalvingIndex > terminalHalvingCount) {
-		halvingCount = terminalHalvingCount;
-		nextHalvingIndex = -1;
-
-		return {
-			halvingCount: terminalHalvingCount,
-			nextHalvingIndex: -1
-		};
-	}
-
-	let difficultyAdjustmentData = difficultyAdjustmentDataArg;
-	if (!difficultyAdjustmentData) {
-		difficultyAdjustmentData = difficultyAdjustmentEstimates(eraStartBlockHeader, currentBlockHeader);
-	}
-
-	let blockCountAffectedByCurrentDifficultyDelta = Math.min(difficultyAdjustmentData.blocksLeft, blocksUntilNextHalving);
-	let currDifficultyEraTimeDifferential = (coinConfig.targetBlockTimeSeconds - difficultyAdjustmentData.timePerBlock) * blockCountAffectedByCurrentDifficultyDelta;
-
-
-	let secondsUntilNextHalving = blocksUntilNextHalving * targetBlockTimeSeconds - currDifficultyEraTimeDifferential;
-	let daysUntilNextHalving = secondsUntilNextHalving / 60 / 60 / 24;
-	let nextHalvingDate = new Date(new Date().getTime() + secondsUntilNextHalving * 1000);
-
-	return {
-		blockCount: blockCount,
-		halvingBlockInterval: halvingBlockInterval,
-		halvingCount: halvingCount,
-		nextHalvingIndex: nextHalvingIndex,
-		terminalHalvingCount: terminalHalvingCount,
-		nextHalvingBlock: nextHalvingBlock,
-		blocksUntilNextHalving: blocksUntilNextHalving,
-		targetBlockTimeSeconds: targetBlockTimeSeconds,
-		daysUntilNextHalving: daysUntilNextHalving,
-		nextHalvingDate: nextHalvingDate,
-
-		difficultyAdjustmentData: difficultyAdjustmentData
-	};
-}
-
+// Returns {type: "p2pkh"|"p2sh", version, hash}, or null if this is no address of the active network
 function tryParseAddress(address) {
-	let base58Error = null;
-	let bech32Error = null;
-	let bech32mError = null;
+	try {
+		const { version, hash } = bitcoinjs.address.fromBase58Check(address);
+		const network = addressNetwork();
 
-	let parsedAddress = null;
-
-	let b58prefix = (global.activeBlockchain == "main" ? /^[13].*$/ : /^[2mn].*$/);
-	if (address.match(b58prefix)) {
-		try {
-			parsedAddress = bitcoinjs.address.fromBase58Check(address);
-			parsedAddress.hash = parsedAddress.hash.toString("hex");
-
+		if (version == network.pubKeyHash || version == network.scriptHash) {
 			return {
-				encoding: "base58",
-				parsedAddress: parsedAddress
+				type: (version == network.pubKeyHash ? "p2pkh" : "p2sh"),
+				version: version,
+				hash: hash.toString("hex")
 			};
-
-		} catch (err) {
-			base58Error = err;
 		}
-	}
-
-	try {
-		parsedAddress = bitcoinjs.address.fromBech32(address);
-		parsedAddress.data = parsedAddress.data.toString("hex");
-
-		return {
-			encoding: "bech32",
-			parsedAddress: parsedAddress
-		};
-
 	} catch (err) {
-		bech32Error = err;
+		// not base58, or a wrong checksum
 	}
 
-
-	try {
-		parsedAddress = bech32m.decode(address);
-		parsedAddress.words = Buffer.from(parsedAddress.words).toString("hex");
-
-		return {
-			encoding: "bech32m",
-			parsedAddress: parsedAddress
-		};
-
-	} catch (err) {
-		bech32mError = err;
-	}
-	
-
-	let returnVal = {errors:[]};
-
-	if (base58Error) {
-		returnVal.errors.push(base58Error);
-	}
-
-	if (bech32Error) {
-		returnVal.errors.push(bech32Error);
-	}
-
-	if (bech32mError) {
-		returnVal.errors.push(bech32mError);
-	}
-
-	return returnVal;
+	return null;
 }
+
 
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -1657,7 +1352,6 @@ function trackAppEvent(name, count=1, params=null) {
 
 module.exports = {
 	reflectPromise: reflectPromise,
-	redirectToConnectPageIfNeeded: redirectToConnectPageIfNeeded,
 	formatHex: formatHex,
 	splitArrayIntoChunks: splitArrayIntoChunks,
 	splitArrayIntoChunksByChunkCount: splitArrayIntoChunksByChunkCount,
@@ -1666,13 +1360,11 @@ module.exports = {
 	formatCurrencyAmountWithForcedDecimalPlaces: formatCurrencyAmountWithForcedDecimalPlaces,
 	formatExchangedCurrency: formatExchangedCurrency,
 	getExchangedCurrencyFormatData: getExchangedCurrencyFormatData,
-	satoshisPerUnitOfLocalCurrency: satoshisPerUnitOfLocalCurrency,
 	addThousandsSeparators: addThousandsSeparators,
 	formatCurrencyAmountInSmallestUnits: formatCurrencyAmountInSmallestUnits,
 	seededRandom: seededRandom,
 	seededRandomIntBetween: seededRandomIntBetween,
 	randomInt: randomInt,
-	logMemoryUsage: logMemoryUsage,
 	identifyMiner: identifyMiner,
 	getBlockTotalFeesFromCoinbaseTxAndBlockHeight: getBlockTotalFeesFromCoinbaseTxAndBlockHeight,
 	estimatedSupply: estimatedSupply,
@@ -1681,6 +1373,8 @@ module.exports = {
 	formatLargeNumber: formatLargeNumber,
 	formatLargeNumberSignificant: formatLargeNumberSignificant,
 	geoLocateIpAddresses: geoLocateIpAddresses,
+	getSpecialTxInfo: getSpecialTxInfo,
+	isCoinbaseTx: isCoinbaseTx,
 	getTxTotalInputOutputValues: getTxTotalInputOutputValues,
 	tryParseAddress: tryParseAddress,
 	rgbToHsl: rgbToHsl,
@@ -1708,10 +1402,8 @@ module.exports = {
 	safePromise: safePromise,
 	getVoutAddress: getVoutAddress,
 	getVoutAddresses: getVoutAddresses,
-	xpubChangeVersionBytes: xpubChangeVersionBytes,
 	bip32Addresses: bip32Addresses,
-	difficultyAdjustmentEstimates: difficultyAdjustmentEstimates,
-	nextHalvingEstimates: nextHalvingEstimates,
+	nextRewardReductionEstimates: nextRewardReductionEstimates,
 	sleep: sleep,
 	obfuscateProperties: obfuscateProperties,
 	awaitPromises: awaitPromises,

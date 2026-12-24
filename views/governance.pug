@@ -1,0 +1,82 @@
+extends layout
+
+block headContent
+	title Governance
+
+block content
+	+pageTitle("Governance")
+
+	+dismissableInfoAlert("governancePageNoteDismissed", "About Governance...")
+		.mb-0 Anyone can propose a project and ask for a payment from the budget. Masternodes vote on the proposals, and once per budget cycle a superblock pays the ones that have enough votes.
+
+	if (governance)
+		- var info = governance.info;
+
+		+contentSection("Budget")
+			+summaryRow(4)
+				+summaryItem("Next Superblock", "The next block that pays approved proposals.")
+					| #{info.nextsuperblock.toLocaleString()}
+					- var blocksLeft = info.nextsuperblock - blockHeight;
+					small.text-muted.ms-2
+						| (
+						+timeAgo(Date.now() / 1000 + blocksLeft * coinConfig.targetBlockTimeSeconds, {oneElement:true, showPlus:false})
+						| )
+
+				+summaryItem("Budget Available", "The most that the next superblock can pay out.")
+					+valueDisplay(governance.nextBudget)
+
+				+summaryItem("Votes Needed", "A proposal passes when its yes votes minus its no votes reach this number: 10% of all valid masternodes, or the network's minimum if that is higher.")
+					| #{governance.requiredVotes.toLocaleString()}
+
+				+summaryItem("Proposal Fee", "The fee for submitting a proposal. It is burned.")
+					+valueDisplay(info.proposalfee)
+
+		+contentSection(`${governance.proposals.length.toLocaleString()} Proposal${governance.proposals.length == 1 ? "" : "s"}`)
+			if (governance.proposals.length == 0)
+				| There are no proposals right now.
+
+			else
+				.table-responsive
+					table.table.table-borderless.table-striped.mb-0
+						thead
+							tr
+								th.text-card-highlight.text-uppercase.fw-light Proposal
+								th.text-end.text-card-highlight.text-uppercase.fw-light Payment
+								th.text-card-highlight.text-uppercase.fw-light.d-none.d-md-table-cell Period
+								th.text-end.text-card-highlight.text-uppercase.fw-light
+									span.border-dotted(title="Yes / No / Abstain", data-bs-toggle="tooltip") Votes
+								th.text-end.text-card-highlight.text-uppercase.fw-light
+									span.border-dotted(title="Yes votes minus no votes", data-bs-toggle="tooltip") Net
+
+						tbody
+							each proposal in governance.proposals
+								- var data = proposal.data;
+								tr
+									td.word-wrap.text-break
+										if (data)
+											.fw-bold #{data.name}
+
+											//- proposals are written by strangers: only plain web links
+											if (/^https?:\/\//i.test(data.url))
+												a.small(href=data.url, target="_blank", rel="noopener noreferrer nofollow") #{data.url}
+
+										a.small.text-muted.d-block(href=`./tx/${proposal.feeTxid}`, title="The transaction that paid the proposal fee", data-bs-toggle="tooltip") #{utils.ellipsizeMiddle(proposal.hash, 16)}
+
+									td.text-end
+										if (data)
+											+valueDisplay(data.paymentAmount)
+											br
+											a.small(href=`./address/${data.paymentAddress}`) #{utils.ellipsizeMiddle(data.paymentAddress, 14)}
+
+									td.d-none.d-md-table-cell
+										if (data)
+											+timestamp(data.startEpoch, {includeAgo:false, formatString:"Y-MM-DD"})
+											span.mx-1 -
+											+timestamp(data.endEpoch, {includeAgo:false, formatString:"Y-MM-DD"})
+
+									td.text-end #{proposal.yes.toLocaleString()} / #{proposal.no.toLocaleString()} / #{proposal.abstain.toLocaleString()}
+
+									td.text-end
+										span(class=(proposal.funded ? "text-success" : false)) #{proposal.net.toLocaleString()}
+										if (proposal.funded)
+											i.bi-check2.text-success.ms-1(title="Enough votes", data-bs-toggle="tooltip")

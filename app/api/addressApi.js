@@ -1,88 +1,50 @@
 "use strict";
 
-const config = require("./../config.js");
-const coins = require("../coins.js");
-const utils = require("../utils.js");
+// Address balances and histories come from the address index of the node itself
+// (addressindex=1), so no third party gets to see which addresses are looked up.
 
-const electrumAddressApi = require("./electrumAddressApi.js");
-const blockchainAddressApi = require("./blockchainAddressApi.js");
-const blockchairAddressApi = require("./blockchairAddressApi.js");
-const blockcypherAddressApi = require("./blockcypherAddressApi.js");
+const Decimal = require("decimal.js");
 
-function getSupportedAddressApis() {
-	return ["blockchain.com", "blockchair.com", "blockcypher.com", "electrum", "electrumx"];
-}
+const rpcApi = require("./rpcApi.js");
 
-function getCurrentAddressApiFeatureSupport() {
-	if (config.addressApi == "blockchain.com") {
-		return {
-			pageNumbers: true,
-			sortDesc: true,
-			sortAsc: true
-		};
+const NO_INDEX_ERROR = "The node has no address index";
 
-	} else if (config.addressApi == "blockchair.com") {
-		return {
-			pageNumbers: true,
-			sortDesc: true,
-			sortAsc: false
-		};
+async function getAddressDetails(address, sort="desc", limit=10, offset=0) {
+	const [ balance, confirmedTxids, mempoolDeltas ] = await Promise.all([
+		rpcApi.getAddressBalance(address),
+		rpcApi.getAddressTxids(address),
+		rpcApi.getAddressMempool(address)
+	]);
 
-	} else if (config.addressApi == "blockcypher.com") {
-		return {
-			pageNumbers: true,
-			sortDesc: true,
-			sortAsc: false
-		};
-
-	} else if (config.addressApi == "electrum" || config.addressApi == "electrumx") {
-		return {
-			pageNumbers: true,
-			sortDesc: true,
-			sortAsc: true
-		};
+	if (!balance || !confirmedTxids) {
+		return { addressDetails: null, errors: [ NO_INDEX_ERROR ] };
 	}
+
+	const unconfirmedDeltas = mempoolDeltas || [];
+	const unconfirmedTxids = [ ...new Set(unconfirmedDeltas.map(delta => delta.txid)) ];
+
+	// the node returns the confirmed ones from the oldest to the newest
+	const txids = [ ...confirmedTxids, ...unconfirmedTxids ];
+	if (sort == "desc") {
+		txids.reverse();
+	}
+
+	const received = new Decimal(balance.received);
+
+	return {
+		addressDetails: {
+			balanceSat: balance.balance,
+			totalReceivedSat: balance.received,
+			totalSentSat: received.minus(balance.balance).toNumber(),
+			unconfirmedBalanceSat: unconfirmedDeltas.reduce((sum, delta) => sum + delta.satoshis, 0),
+			txCount: txids.length,
+			txids: txids.slice(offset, offset + limit)
+		},
+		errors: null
+	};
 }
-
-function getAddressDetails(address, scriptPubkey, sort, limit, offset) {
-	return new Promise(function(resolve, reject) {
-		var promises = [];
-
-		if (config.addressApi == "blockchain.com") {
-			promises.push(blockchainAddressApi.getAddressDetails(address, scriptPubkey, sort, limit, offset));
-
-		} else if (config.addressApi == "blockchair.com") {
-			promises.push(blockchairAddressApi.getAddressDetails(address, scriptPubkey, sort, limit, offset));
-
-		} else if (config.addressApi == "blockcypher.com") {
-			promises.push(blockcypherAddressApi.getAddressDetails(address, scriptPubkey, sort, limit, offset));
-
-		} else if (config.addressApi == "electrum" || config.addressApi == "electrumx") {
-			promises.push(electrumAddressApi.getAddressDetails(address, scriptPubkey, sort, limit, offset));
-
-		} else {
-			promises.push(new Promise(function(resolve, reject) {
-				resolve({addressDetails:null, errors:["No address API configured"]});
-			}));
-		}
-
-		Promise.all(promises).then(function(results) {
-			if (results && results.length > 0) {
-				resolve(results[0]);
-
-			} else {
-				resolve(null);
-			}
-		}).catch(function(err) {
-			reject(err);
-		});
-	});
-}
-
-
 
 module.exports = {
-	getSupportedAddressApis: getSupportedAddressApis,
-	getCurrentAddressApiFeatureSupport: getCurrentAddressApiFeatureSupport,
+	NO_INDEX_ERROR: NO_INDEX_ERROR,
 	getAddressDetails: getAddressDetails
 };

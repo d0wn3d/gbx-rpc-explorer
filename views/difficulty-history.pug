@@ -7,17 +7,15 @@ block content
 	+pageTitle("Difficulty History")
 	
 
-	+dismissableInfoAlert("diffHistPageNoteDismissed", "About the Difficulty Adjustment...")
-		h6.mb-2 About the Difficulty Adjustment
+	+dismissableInfoAlert("diffHistPageNoteDismissed", "About the Difficulty...")
+		h6.mb-2 About the Difficulty
 
 		ul.mb-0.ms-n3
-			li Mining difficulty adjusts automatically every #{coinConfig.difficultyAdjustmentBlockCount.toLocaleString()} blocks.
-			li The adjustment aims to maintain an average block-mining time of #{coinConfig.targetBlockTimeMinutes} minutes.
-			li An increase in the difficulty indicates that the average block-mining time during the previous adjustment epoch was less than #{coinConfig.targetBlockTimeMinutes} minutes (due to more miners joining the network and searching for blocks).
-			li A decrease in difficulty indicates miners have left the network so finding each block is adjusted to be easier for the smaller number remaining.
-			li The numeric Difficulty is a multiple of the difficulty of finding the easiest block (Block #0) - e.g. blocks in BTC mainnet epoch 308 are over 16 trillion times harder to mine than those in epoch 0.
+			li The mining difficulty is adjusted with every single block, by an algorithm called DarkGravityWave.
+			li It looks at the last 24 blocks and aims at an average of #{coinConfig.targetBlockTimeMinutes} minutes per block.
+			li The difficulty goes up when blocks were found faster than that (more miners joined the network), and down when they were found slower (miners left).
+			li This page shows one sample per day, that is one for every #{coinConfig.blocksPerDay.toLocaleString()} blocks.
 
-			
 
 	div#progress-wrapper.mb-huge
 		div.card.shadow-sm.mb-3
@@ -71,24 +69,20 @@ block content
 								table.table.table-striped.table-borderless.mb-3
 									thead
 										tr
-											th.text-end.text-card-highlight.text-uppercase.fw-light Epoch
-											th.text-end.text-card-highlight.text-uppercase.fw-light Start Block
+											th.text-end.text-card-highlight.text-uppercase.fw-light #
+											th.text-end.text-card-highlight.text-uppercase.fw-light Block
 											th.text-end.text-card-highlight.fw-light
-												span.text-uppercase Start Date
+												span.text-uppercase Date
 												small.ms-1 (utc)
-											//th Date
-											//th.text-end Block Start
 											th.text-end.text-card-highlight.text-uppercase.fw-light Difficulty
 											th.text-end.text-card-highlight.text-uppercase.fw-light Difficulty Δ
 												small.ms-1 (%)
 											
 									tbody(id="difficulty-table-body")
 										tr(id="difficulty-table-row-prototype", style="display: none;")
-											td.text-end.data-epoch
+											td.text-end.data-sample-index
 											td.text-end.data-start-block
 											td.text-end.data-start-date
-											//td.data-date
-											//td.text-end.data-block-start
 											td.text-end.data-difficulty
 											td.text-end.data-difficulty-delta
 
@@ -105,17 +99,18 @@ block endOfBody
 
 	
 	script.
-		var blockCount = !{blockCount};
+		var blockCount = !{blockCount || 0};
+		var blocksPerSample = !{coinConfig.blocksPerDay};
 		var yearItems = !{JSON.stringify(yearItems)};
 		
 		var heights = [];
 		var height = 0;
-		var chunkSize = 10;
+		var chunkSize = 50;
 		var summary = null;
 
 		while (height <= blockCount) {
 			heights.push([height]);
-			height += !{coinConfig.difficultyAdjustmentBlockCount};
+			height += blocksPerSample;
 		}
 
 		$(document).ready(function() {
@@ -147,7 +142,7 @@ block endOfBody
 				var wPercent = `${parseInt(100 * (chunkIndexDone + 1) / parseFloat(chunkCount))}%`;
 				
 				$("#data-progress").css("width", wPercent);
-				$("#progress-text").text(`${Math.min(((chunkIndexDone + 1) * chunkSize), chunkStrs.length).toLocaleString()} of ${chunkStrs.length.toLocaleString()} (${wPercent})`);
+				$("#progress-text").text(`${Math.min(((chunkIndexDone + 1) * chunkSize), heights.length).toLocaleString()} of ${heights.length.toLocaleString()} (${wPercent})`);
 			};
 
 			var finishedCallback = function() {
@@ -163,8 +158,6 @@ block endOfBody
 					createGraph(`graph-diff-change-${yearItems[i][1]}`, [summary.changeGraphData_years[yearItems[i][1]]], "Difficulty Change %", false);
 				}
 
-				//createGraph("graph-diff-hist-2", summary.epochChunks, "Difficulty 2");
-				
 				$("#main-content").show();
 				$("#progress-wrapper").hide();
 
@@ -181,26 +174,9 @@ block endOfBody
 			getData(results, chunkStrs, 0, statusCallback, finishedCallback);
 		}
 
-		function graphDiffHistory(numYears) {
-			let data = [];
-			let yearCount = 0;
-			for (let i = summary.graphData_years.length - 1; i >= 0; i--) {
-				data = data.concat(summary.graphData_years[i]);
-
-				yearCount++;
-				if (yearCount == numYears) {
-					break;
-				}
-			}
-
-			createGraph("graph-diff-hist", [data], "Difficulty", true);
-		}
-
 		function fillDifficultyTable(summary) {
 			summary.difficultyData.reverse();
 			summary.difficultyDeltaData.reverse();
-
-			let latestBlockStart = 2016 * (summary.difficultyData.length - 1);
 
 			for (var i = 0; i < summary.difficultyData.length; i++) {
 				var item = summary.difficultyData[i];
@@ -208,16 +184,10 @@ block endOfBody
 
 				var row = $("#difficulty-table-row-prototype").clone();
 				row.attr("id", null);
-				//row.addClass("fee-rate-table-row");
 
-				var startBlock = latestBlockStart - 2016 * i;
-				//var startBlock = 2016 * i;
-
-				row.find(".data-epoch").text(item.epoch);
-				row.find(".data-start-block").html(`<a href="./block-height/${startBlock}">${startBlock.toLocaleString()}</a>`);
+				row.find(".data-sample-index").text(item.index.toLocaleString());
+				row.find(".data-start-block").html(`<a href="./block-height/${item.height}">${item.height.toLocaleString()}</a>`);
 				row.find(".data-start-date").text(new Date(item.date * 1000).toISOString().slice(0, 10));
-				//row.find(".data-date").text(item.count.toLocaleString());
-				//row.find(".data-block-start").text(sumBlockCount.toDP(2));
 
 				if (item.difficulty >= 1000000) {
 					row.find(".data-difficulty").text(parseInt(item.difficulty).toLocaleString());
@@ -244,37 +214,6 @@ block endOfBody
 				row.show();
 
 				$("#difficulty-table-body").append(row);
-			}
-		}
-
-		function fillDifficultyDeltaTable(summary) {
-			for (var i = 0; i < summary.difficultyDeltaData.length; i++) {
-				var item = summary.difficultyDeltaData[i];
-
-				var row = $("#difficulty-delta-table-row-prototype").clone();
-				row.attr("id", null);
-				//row.addClass("fee-rate-table-row");
-
-				row.find(".data-epoch").text(item.epoch);
-				//row.find(".data-date").text(item.count.toLocaleString());
-				//row.find(".data-block-start").text(sumBlockCount.toDP(2));
-				if (item.difficultyDelta) {
-					if (item.difficultyDelta > 0) {
-						row.find(".data-difficulty-delta").text("+" + (new Decimal(item.difficultyDelta).toDP(2)));
-						row.find(".data-difficulty-delta").addClass("text-success");
-
-					} else if (item.difficultyDelta < 0) {
-						row.find(".data-difficulty-delta").text(new Decimal(item.difficultyDelta).toDP(2));
-						row.find(".data-difficulty-delta").addClass("text-danger");
-					}
-				} else {
-					row.find(".data-difficulty-delta").text("-");
-				}
-				
-
-				row.show();
-
-				$("#difficulty-delta-table-body").append(row);
 			}
 		}
 
@@ -316,14 +255,11 @@ block endOfBody
 							position: 'bottom',
 							scaleLabel: {
 								display: true,
-								labelString: 'Difficulty Epoch'
+								labelString: 'Block'
 							},
 							grid: {
 								color: gridLineColor
 							},
-							//ticks: {
-							//	stepSize: 100,
-							//}
 						},
 						y: {
 							type: logY ? "logarithmic" : "linear",
@@ -381,13 +317,12 @@ block endOfBody
 		}
 
 		function summarizeData(raw) {
-			raw.heights.sort((a, b) => { a - b });
+			raw.heights.sort((a, b) => a - b);
 			
 			var summary = {};
 			summary.difficultyData = [];
 			summary.difficultyDeltaData = [];
 
-			summary.graphData = [];
 			summary.graphData_years = {};
 			for (let i = 0; i < yearItems.length; i++) {
 				summary.graphData_years[yearItems[i][1]] = [];
@@ -402,15 +337,13 @@ block endOfBody
 				var heightStr = `${raw.heights[i]}`;
 				var previousHeightStr = `${raw.heights[i - 1]}`;
 
-				summary.difficultyData.push({epoch:i, date:raw[heightStr].time, difficulty:raw[heightStr].difficulty});
+				summary.difficultyData.push({index:i, height:raw.heights[i], date:raw[heightStr].time, difficulty:raw[heightStr].difficulty});
 
-				summary.graphData.push({x:i, y:raw[heightStr].difficulty});
-
-				var yearIndex = Math.floor((raw.heights.length - i) / 26);
+				var yearIndex = Math.floor((raw.heights.length - i) / 365);
 
 				for (let j = 0; j < yearItems.length; j++) {
 					if (yearIndex < yearItems[j][1]) {
-						summary.graphData_years[yearItems[j][1]].push({x:i, y:raw[heightStr].difficulty});
+						summary.graphData_years[yearItems[j][1]].push({x:raw.heights[i], y:raw[heightStr].difficulty});
 					}
 				}
 
@@ -418,11 +351,11 @@ block endOfBody
 				if (i == 0) {
 					for (let j = 0; j < yearItems.length; j++) {
 						if (yearIndex < yearItems[j][1]) {
-							summary.changeGraphData_years[yearItems[j][1]].push({x:i, y:0});
+							summary.changeGraphData_years[yearItems[j][1]].push({x:raw.heights[i], y:0});
 						}
 					}
 
-					summary.difficultyDeltaData.push({epoch:i});
+					summary.difficultyDeltaData.push({index:i});
 
 				} else {
 					var d1 = raw[heightStr].difficulty;
@@ -430,18 +363,7 @@ block endOfBody
 
 					var deltaPercent = 100 * (d1 / d0 - 1);
 
-					summary.difficultyDeltaData.push({epoch:i, difficultyDelta:deltaPercent});
-
-					/*if (d1 > d0) {
-						// increase
-						deltaPercent = 
-						
-
-					} else {
-						// decrease
-						deltaPercent = -100 * (1 - d1 / d0);
-						
-					}*/
+					summary.difficultyDeltaData.push({index:i, difficultyDelta:deltaPercent});
 
 					if (deltaPercent > 100) {
 						deltaPercent = 100;
@@ -453,30 +375,11 @@ block endOfBody
 
 					for (let j = 0; j < yearItems.length; j++) {
 						if (yearIndex < yearItems[j][1]) {
-							summary.changeGraphData_years[yearItems[j][1]].push({x:i, y:deltaPercent});
+							summary.changeGraphData_years[yearItems[j][1]].push({x:raw.heights[i], y:deltaPercent});
 						}
 					}
 				}
 			}
-
-			//console.log(summary.changeGraphData_years);
-
-			/*
-			var epochChunkCount = 3;
-			var epochChunkSize = Math.floor(summary.graphData.length / epochChunkCount);
-
-			summary.epochChunks = [];
-			for (var i = 0; i < epochChunkCount; i++) {
-				summary.epochChunks.push([]);
-
-				var scale = summary.graphData[i * epochChunkSize].y;
-				
-				for (var j = 0; j < 100; j++) {
-					var data = summary.graphData[i * epochChunkSize + j];
-
-					summary.epochChunks[i].push({x:j, y:(data.y / scale)});
-				}
-			}*/
 
 			return summary;
 		}

@@ -46,7 +46,7 @@ block content
 		- DecimalRounded = Decimal.clone({ precision: 4, rounding: 2 })
 
 		- var totalInputValue = new Decimal(0);
-		if (result.getrawtransaction.vin[0].coinbase)
+		if (isCoinbaseTx)
 			- totalInputValue = totalInputValue.plus(new Decimal(coinConfig.blockRewardFunction(result.getblock.height, activeBlockchain)));
 		each txInput, txInputIndex in result.txInputs
 			if (txInput)
@@ -67,12 +67,6 @@ block content
 					.mb-2 This transaction is currently unconfirmed but, with the current mempool, it's predicted to be confirmed in the next block.
 					span It's currently transaction #<span id='next-block-index'></span> of <span id='next-block-count'></span>.
 
-				if (global.specialTransactions && global.specialTransactions[txid])
-					- var stInfo = global.specialTransactions[txid];
-
-					+funAlert(stInfo.alertBodyHtml, stInfo.summary, stInfo.referenceUrl)
-
-
 				.clearfix
 					.float-end
 						if (`${userSettings["txPageShowTechDetails"]}` == "false")
@@ -85,34 +79,24 @@ block content
 				if (!result.getrawtransaction.confirmations || result.getrawtransaction.confirmations == 0)
 					- isTxConfirmed = false;
 
+				- var specialTxInfo = utils.getSpecialTxInfo(tx);
+
 				if (isCoinbaseTx)
 					- var minerInfo = utils.identifyMiner(result.getrawtransaction, result.getblock.height);
 
 				+contentSection("Summary")
-					+summaryRow((isTxConfirmed ? 2 : 3) + (isCoinbaseTx ? 1 : 2) + (isCoinbaseTx && minerInfo ? 1 : 0))
+					+summaryRow(2 + (specialTxInfo && !isCoinbaseTx ? 1 : 0) + (result.getrawtransaction.vin.length == 0 ? 0 : (isCoinbaseTx ? 1 : 2)) + (isCoinbaseTx && minerInfo ? 1 : 0))
 						if (!isTxConfirmed)
 							+summaryItem("Status")
-								span.text-danger Unconfirmed
+								span(class=(tx.instantlock_internal ? false : "text-danger")) Unconfirmed
+
+								if (tx.instantlock_internal)
+									span.badge.bg-success.fw-normal.ms-2(title="Locked by InstantSend: no other transaction can spend the same coins.", data-bs-toggle="tooltip")
+										i.bi-lightning-fill.me-1
+										| InstantSend
 									
 							+summaryItem("First Seen", "The time when this transaction entered your node's mempool.")
 								+timestamp(mempoolDetails.entry.time)
-
-							+summaryItem("RBF", "Whether this unconfirmed transaction is replaceable using Replace-By-Fee.")
-								- var replaceable = false;
-								each vin, vinIndex in tx.vin
-									// ref: https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki#summary
-									if (vin.sequence < 4294967295 - 1)
-										- replaceable = true;
-
-								if (replaceable)
-									span.text-success Yes
-
-								else if (mempoolDetails.ancestors.length > 0)
-									span.border-dotted(title="RBF may be signaled explicitly or implicitly. This transaction does not explicitly opt in, but if any of its unconfirmed ancestor transactions are replaceable then this one is too.", data-bs-toggle="tooltip") Not explicit…
-									a.ms-2(href="https://github.com/bitcoin/bips/blob/master/bip-0125.mediawiki#summary", data-bs-toggle="tooltip", title="More info about RBF", target="_blank")
-										i.bi-info-circle
-								else
-									span No
 
 						else
 							+summaryItem("Block")
@@ -121,11 +105,25 @@ block content
 									| (
 									+confirmations(tx.confirmations)
 									| )
+
+								if (tx.instantlock_internal)
+									span.badge.bg-success.fw-normal.ms-2(title="Locked by InstantSend: no other transaction can spend the same coins.", data-bs-toggle="tooltip")
+										i.bi-lightning-fill.me-1
+										| InstantSend
+
+								if (tx.chainlock)
+									span.badge.bg-success.fw-normal.ms-2(title="This transaction's block is locked by the masternodes: it can't be reorganized.", data-bs-toggle="tooltip")
+										i.bi-lock-fill.me-1
+										| ChainLock
 							
 							+summaryItem("Date / Time")
 								if (tx.time)
 									+timestamp(result.getrawtransaction.time, {agoOptions:{oneElement:true}})
 										
+
+						if (specialTxInfo && !isCoinbaseTx)
+							+summaryItem("Special Transaction", "This transaction carries extra data about masternodes or quorums.")
+								+primaryBadge(specialTxInfo.name, false)
 
 						if (isCoinbaseTx)
 							if (minerInfo)
@@ -144,12 +142,13 @@ block content
 											+primaryBadge(minerInfo.name, false)
 											
 
-							+summaryItem("Fees Collected", "The aggregate fees collected by the miner that created this coinbase transaction.")
+							- var isSuperblock = coinConfig.isSuperblock(result.getblock.height, activeBlockchain);
+							+summaryItem(isSuperblock ? "Fees + Budget" : "Fees Collected", isSuperblock ? "The fees of all transactions in this block, plus the budget proposals that this superblock pays." : "The fees of all transactions in this block, shared by the miner and one masternode.")
 								- var currencyValue = new Decimal(totalOutputValue).minus(totalInputValue);
 								+valueDisplay(currencyValue)
 
-						else
-							+summaryItem("Fee Rate", null, "sat/vB")
+						else if (result.getrawtransaction.vin.length > 0)
+							+summaryItem("Fee Rate", null, "sat/B")
 								if (!mempoolDetails && !global.txindexAvailable)
 									span.border-dotted(title="Determining the fee of confirmed transactions requires txindex to be enabled", data-bs-toggle="tooltip")
 										i.bi-backspace.text-danger.me-2
@@ -158,7 +157,7 @@ block content
 								else
 									- var feePaid = mempoolDetails ? new Decimal(mempoolDetails.entry.fees.base) : new Decimal(totalInputValue).minus(totalOutputValue);
 									
-									span #{utils.addThousandsSeparators(new DecimalRounded(feePaid).dividedBy(tx.vsize).times(100000000))}
+									span #{utils.addThousandsSeparators(new DecimalRounded(feePaid).dividedBy(tx.size).times(coinConfig.baseCurrencyUnit.multiplier))}
 
 							+summaryItem("Total Fee")
 								if (!mempoolDetails && !global.txindexAvailable)
@@ -197,28 +196,19 @@ block content
 						// unconfirmed locktime block height
 						- showLocktime = true;
 
-					+summaryRow(3 + (tx.weight ? 1 : 0) + (valueDestroyed ? 1 : 0) + (showLocktime ? 1 : 0) + (parseInt(daysDestroyed) > 0 ? 1 : 0))
+					+summaryRow(3 + (valueDestroyed ? 1 : 0) + (showLocktime ? 1 : 0) + (parseInt(daysDestroyed) > 0 ? 1 : 0))
 						+summaryItem("Version")
 							| #{result.getrawtransaction.version}
 
-						+summaryItem("Size", null, "vB")
-							span #{tx.vsize.toLocaleString()}
+						+summaryItem("Size", null, "B", "Bytes")
+							span #{tx.size.toLocaleString()}
 
-							if (tx.size != tx.vsize)
-								span.small.text-muted.ms-2 (
-									span.border-dotted(title=`Raw size: ${tx.size.toLocaleString()} B`, data-bs-toggle="tooltip") #{tx.size.toLocaleString()}
-									| )
-
-						+summaryItem("Raw Data", `The raw transaction consisting of ${result.getrawtransaction.hex.length.toLocaleString()} hexadecimal bytes.`, "hex")
+						+summaryItem("Raw Data", `The raw transaction consisting of ${result.getrawtransaction.hex.length.toLocaleString()} hexadecimal characters.`, "hex")
 							| #{utils.ellipsizeMiddle(result.getrawtransaction.hex, 12)}
 							+copyTextButton(result.getrawtransaction.hex)
 
-						if (tx.weight)
-							+summaryItem("Weight", null, "wu", "Weight Units")
-								span #{tx.weight.toLocaleString()}
-
 						if (valueDestroyed)
-							+summaryItem("Value Destroyed", "The miner of this transaction's block failed to collect this value. As a result, it is permanently lost.")
+							+summaryItem("Value Destroyed", "This transaction could have paid this value out, but did not. As a result, it is permanently lost.")
 								- var currencyValue = new Decimal(blockRewardMax).minus(totalOutputValue);
 								span.text-danger
 									+valueDisplay(currencyValue)
@@ -276,7 +266,9 @@ block content
 					- var totalIOValues = utils.getTxTotalInputOutputValues(tx, txInputs, blockHeight);
 
 					+txIoDetails(tx, txInputs, totalIOValues, blockHeight)
-						
+
+				if (specialTxInfo)
+					+specialTxPayload(tx)
 
 				if (mempoolDetails)
 					if (mempoolDetails.ancestors.length > 0)
@@ -331,28 +323,6 @@ block content
 												.d-inline-block.small.border.rounded-1.p-1.px-2.card-highlight.word-wrap #{vin.scriptSig.asm}
 
 
-										if (vin.txinwitness && vin.txinwitness.length > 0)
-											.mb-2
-												+darkBadge("witness")
-
-											- var maxWitnessDisplayCount = 100;
-											each witnessItem, witnessIndex in vin.txinwitness
-												if (witnessIndex < maxWitnessDisplayCount)
-													span.me-2(class=(witnessIndex > 0 ? "mt-2" : false))
-														span.text-tiny.text-muted.me-1 ##{witnessIndex.toLocaleString()}
-
-														if (witnessItem.length == 0)
-															span.text-muted.text-tiny (empty)
-														else
-															+hexDataDisplay(witnessItem)
-													//.d-inline-block.small.border.rounded-1.p-1.px-2.card-highlight.word-wrap(class=(witnessIndex < (vin.txinwitness.length - 1) ? "mb-2" : false)) #{witnessItem}
-
-											if (vin.txinwitness.length > maxWitnessDisplayCount)
-												span.text-muted.text-tiny.fw-bold (#{(vin.txinwitness.length - maxWitnessDisplayCount).toLocaleString()} more witness items)
-
-										
-						
-
 				+contentSection("Output Scripts")
 					table.table
 						thead
@@ -403,8 +373,6 @@ block content
 					if (mempoolDetails)
 						- pillTabs.push("Mempool Details");
 
-					else
-
 					+pillTabs(pillTabs)
 					
 					.tab-content
@@ -414,10 +382,11 @@ block content
 									code.text-json.json(data-lang="json") #{JSON.stringify(result.getrawtransaction, null, 4)}
 
 
-						+pageTab("Block Header")
-							+contentSection("Block Header")
-								pre
-									code.text-json.json(data-lang="json") #{JSON.stringify(result.getblock, null, 4)}
+						if (!mempoolDetails)
+							+pageTab("Block Header")
+								+contentSection("Block Header")
+									pre
+										code.text-json.json(data-lang="json") #{JSON.stringify(result.getblock, null, 4)}
 
 						
 						+pageTab("UTXOs")
@@ -432,27 +401,26 @@ block content
 									pre
 										code.json(data-lang="json") #{JSON.stringify(mempoolDetails, null, 4)}
 
-					//pre #{JSON.stringify(result.txInputs, null, 4)}
-
 				else
-					span This transaction is very large. Displaying it's data here may cause problems. Instead, see it's raw data via the internal API:
+					span This transaction is very large. Displaying its data here may cause problems. Instead, see its raw data via the API:
 					br
 					a(href=`./api/tx/${txid}`) #{txid}
 
 		
 block endOfBody
 
-	script.
-		var txid = "!{txid}";
-		$(document).ready(function() {
-			$.ajax({
-				url: `./api/mining/next-block/includes/${txid}`
+	if (mempoolDetails)
+		script.
+			var txid = "!{txid}";
+			$(document).ready(function() {
+				$.ajax({
+					url: `./api/mining/next-block/includes/${txid}`
 
-			}).done(res => {
-				if (res.included) {
-					$("#next-block-index").text((res.index + 1).toLocaleString());
-					$("#next-block-count").text(res.txCount.toLocaleString());
-					$("#alert-included-next-block").show();
-				}
+				}).done(res => {
+					if (res.included) {
+						$("#next-block-index").text((res.index + 1).toLocaleString());
+						$("#next-block-count").text(res.txCount.toLocaleString());
+						$("#alert-included-next-block").show();
+					}
+				});
 			});
-		});

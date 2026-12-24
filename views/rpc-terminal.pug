@@ -7,13 +7,8 @@ block content
 	+pageTitle("RPC Terminal")
 
 
-	if (!config.demoSite && (!config.credentials.rpc || !config.credentials.rpc.rpc))
-		.mb-2
-			a.btn.btn-secondary(href="./disconnect") Disconnect from node
-
-
 	+dismissableInfoAlert("rpcTermPageNoteDismissed", "About RPC Terminal...")
-		.mb-2 This tool lets you send custom RPC commands to your node and will display the results below.
+		.mb-2 This tool lets you send read-only RPC commands to the node and displays the results below.
 		.mb-2 To browse all available RPC commands you can use the <a href="./rpc-browser">RPC Browser</a>.
 		
 
@@ -50,8 +45,13 @@ block endOfBody
 					function(response, textStatus, jqXHR) {
 						var t = new Date().getTime();
 
-						$("#terminal-output").prepend("<div id='output-" + t + "' class='card mb-3 shadow-sm'><div class='card-body'><h5>" + cmd + "</h5><pre><code class='json'>" + response + "</code></pre></div></div>");
-						console.log(response);
+						// the answer can hold text that strangers wrote, so it must not be read as HTML
+						var output = $("<div class='card mb-3 shadow-sm'><div class='card-body'><h5></h5><pre><code class='json'></code></pre></div></div>");
+						output.attr("id", "output-" + t);
+						output.find("h5").text(cmd);
+						output.find("code").text(typeof response == "string" ? response : JSON.stringify(response, null, 4));
+
+						$("#terminal-output").prepend(output);
 
 						$("#output-" + t + " pre code").each(function(i, block) {
 							hljs.highlightBlock(block);

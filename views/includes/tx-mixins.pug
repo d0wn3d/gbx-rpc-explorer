@@ -2,7 +2,7 @@
 
 mixin inputValueDisplay(tx, txVin, vout)
 	if (txVin.coinbase)
-		span.border-dotted.me-1(title="This is the <b>block subsidy</b> - newly created coins awarded (automatically, by the network protocol) to the miner that found this block.", data-bs-toggle="tooltip", data-bs-html="true")
+		span.border-dotted.me-1(title="This is the <b>block subsidy</b>: newly created coins, shared by the miner that found this block and one masternode.", data-bs-toggle="tooltip", data-bs-html="true")
 			i.bi-asterisk.text-success
 
 		span(class=(tx.vin.length == 1 ? "fw-bold" : false))
@@ -35,9 +35,13 @@ mixin outputValueDisplay(tx, vout, voutIndex, nonZeroVoutValueCount)
 					i.bi-check-circle.text-success.ms-2
 
 			else if (utxos[voutIndex] == null)
-				if (tx.txid == "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b")
+				if (tx.txid == genesisCoinbaseTransactionId)
 					span(title="This output is UNSPENDABLE, and therefore these coins do not exist!" data-bs-toggle="tooltip")
 						i.bi-flag.text-warning.ms-2
+
+				else if (vout.spentTxId)
+					a(href=`./tx/${vout.spentTxId}`, title="This output has been spent. Click to see the transaction that spent it.", data-bs-toggle="tooltip")
+						i.bi-x-circle.text-danger.ms-2
 
 				else
 					span(title="This output has been spent (destroyed)." data-bs-toggle="tooltip")
@@ -51,6 +55,9 @@ mixin txIoDetails(tx, txInputs, totalIOValues, blockHeight, options={})
 
 	if (options.maxTxOutputDisplayCount)
 		- maxTxOutputDisplayCount = options.maxTxOutputDisplayCount
+
+	if (tx.vin.length == 0 && tx.vout.length == 0)
+		.text-muted This transaction only carries data. It has no inputs and no outputs.
 
 	.row
 		.col-lg-6(class=(tx.vin.length >= tx.vout.length ? "border-lg-end" : false))
@@ -93,7 +100,7 @@ mixin txIoDetails(tx, txInputs, totalIOValues, blockHeight, options={})
 
 							if (txVin.coinbase)
 								+successBadge
-									span(title="Coinbase transactions are special transactions created by the miner of a block. They distribute the block reward (subsidy) as the miner chooses, along with all of the fees paid by transactions included in the block.", data-bs-toggle="tooltip") coinbase
+									span(title="Coinbase transactions are special transactions created by the miner of a block. They pay the block reward and the fees of all transactions in the block to the miner and to one masternode.", data-bs-toggle="tooltip") coinbase
 								
 								.mt-2
 									+hexDataDisplay(txVin.coinbase)
@@ -179,7 +186,7 @@ mixin txIoDetails(tx, txInputs, totalIOValues, blockHeight, options={})
 
 						.float-end
 							- var currencyValue = new Decimal(totalIOValues.output).minus(new Decimal(totalIOValues.input));
-							span.border-dotted.me-1(title="The total amounts for other inputs are approximately equal to this value, plus the mining fee paid.", data-bs-toggle="tooltip") ~+
+							span.border-dotted.me-1(title="The total amounts for other inputs are approximately equal to this value, plus the fee paid.", data-bs-toggle="tooltip") ~+
 							+valueDisplay(currencyValue)
 
 					hr.d-none.d-sm-block
@@ -195,7 +202,7 @@ mixin txIoDetails(tx, txInputs, totalIOValues, blockHeight, options={})
 
 								else if (extraInputCount > 0)
 									i.d-inline.d-lg-none.bi-arrow-right.text-danger.me-2
-									span.border-dotted.me-1(title="The total input amount for this transaction is approximately equal to this value, plus the mining fee paid.", data-bs-toggle="tooltip") ~+
+									span.border-dotted.me-1(title="The total input amount for this transaction is approximately equal to this value, plus the fee paid.", data-bs-toggle="tooltip") ~+
 									span.fw-bold
 										+valueDisplay(totalIOValues.output)
 			
@@ -247,19 +254,7 @@ mixin txIoDetails(tx, txInputs, totalIOValues, blockHeight, options={})
 							i.d-inline.bi-arrow-right.text-success
 
 						if (vout && vout.scriptPubKey)
-							if (vout.scriptPubKey.hex && vout.scriptPubKey.hex.startsWith('6a24aa21a9ed'))
-								span
-									+primaryBadge("OP_RETURN")
-									
-									a(href="https://github.com/bitcoin/bips/blob/master/bip-0141.mediawiki#commitment-structure", data-bs-toggle="tooltip", title="Read about the SegWit Commitment", target="_blank")
-										+darkBadge
-											span.small SegWit
-											i.bi-box-arrow-up-right.ms-1
-
-								.my-2
-									+hexDataDisplay(vout.scriptPubKey.asm.substring("OP_RETURN ".length))
-
-							else if (vout.scriptPubKey.asm && vout.scriptPubKey.asm.startsWith('OP_RETURN '))
+							if (vout.scriptPubKey.asm && vout.scriptPubKey.asm.startsWith('OP_RETURN '))
 								span
 									+primaryBadge("OP_RETURN")
 
@@ -359,4 +354,33 @@ mixin txIoDetails(tx, txInputs, totalIOValues, blockHeight, options={})
 								+valueDisplay(totalIOValues.output)
 
 
+mixin specialTxPayload(tx)
+	- let specialTxInfo = utils.getSpecialTxInfo(tx);
+	if (specialTxInfo && specialTxInfo.payload)
+		+contentSection(specialTxInfo.name)
+			if (specialTxInfo.proTxHash)
+				.mb-3
+					a.btn.btn-sm.btn-primary(href=`./masternode/${specialTxInfo.proTxHash}`) View this masternode
 
+			.table-responsive
+				table.table.table-borderless.table-striped.mb-0
+					tbody
+						each value, key in specialTxInfo.payload
+							tr
+								td.text-card-highlight.fw-light #{key}
+								td.word-wrap.text-break
+									if (value != null && typeof value == "object")
+										pre.mb-0
+											code.json #{JSON.stringify(value, null, 4)}
+
+									else if (["ownerAddress", "votingAddress", "payoutAddress", "operatorPayoutAddress"].includes(key))
+										a(href=`./address/${value}`) #{value}
+
+									else if (key == "collateralHash" && !/^0+$/.test(value))
+										a(href=`./tx/${value}`) #{value}
+
+									else if (key == "collateralHash")
+										a(href=`./tx/${tx.txid}#output-${specialTxInfo.payload.collateralIndex}`) this transaction
+
+									else
+										| #{value}

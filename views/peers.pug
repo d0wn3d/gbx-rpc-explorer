@@ -102,7 +102,7 @@ block content
 							
 
 			+contentSection(`${peerSummary.getpeerinfo.length.toLocaleString()} Peer${peerSummary.getpeerinfo.length == 1 ? "" : "s"}`)
-				table.table.table-borderless.table-striped.table-responsive-sm.data-table.mt-4
+				table.table.table-borderless.table-striped.data-table.mt-4
 					thead
 						tr
 							th
@@ -147,7 +147,7 @@ block content
 									else
 										| 0x#{item.services.replace(/^0+/, '')}
 
-								td #{item.connection_type}
+								td #{item.inbound ? "inbound" : (item.addnode ? "manual" : "outbound")}
 
 								if (peerIpSummary.ips)
 									td

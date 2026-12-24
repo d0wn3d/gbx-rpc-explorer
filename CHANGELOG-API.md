@@ -1,5 +1,29 @@
 This changelog specifically tracks changes to the Public API available at `/api` and is maintained separately from the app CHANGELOG such that it can properly adhere to semantic versioning.
 
+##### v3.0.0
+###### 2026-12-24
+
+First version for GoByte.
+
+* Added:
+	* `/api/masternodes`
+	* `/api/masternodes/count`
+	* `/api/masternode/$PROTXHASH`
+	* `/api/governance`
+	* `/api/blockchain/next-reward-reduction` (replaces `/api/blockchain/next-halving`)
+* Changed output:
+	* Fee rates are in satoshis per byte, and sizes in bytes. There are no weights or virtual sizes.
+	* `/api/xyzpub/addresses/$XPUB` returns at most 100 addresses per request
+* Removed:
+	* `/api/blockchain/next-halving`
+	* `/api/holidays/...`, `/api/quotes/...` and the `fun` field of `/api/tx/$TXID`
+	* `/api/mining/diff-adj-estimate`
+	* `/api/price/sats`
+
+
+The rest of this file is the history of btc-rpc-explorer.
+
+
 ##### v2.1.0
 ###### Unreleased
 

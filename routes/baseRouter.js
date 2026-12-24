@@ -6,53 +6,40 @@ const debugLog = debug("btcexp:router");
 const express = require('express');
 const csrfApi = require('csurf');
 const router = express.Router();
-const util = require('util');
-const moment = require('moment');
 const qrcode = require('qrcode');
-const bitcoinjs = require('bitcoinjs-lib');
-const bip32 = require('bip32');
-const bs58check = require('bs58check');
-const { bech32, bech32m } = require("bech32");
-const sha256 = require("crypto-js/sha256");
-const hexEnc = require("crypto-js/enc-hex");
 const Decimal = require("decimal.js");
-const semver = require("semver");
 const markdown = require("markdown-it")();
 const asyncHandler = require("express-async-handler");
 
 const utils = require('./../app/utils.js');
-const coins = require("./../app/coins.js");
 const config = require("./../app/config.js");
 const coreApi = require("./../app/api/coreApi.js");
 const addressApi = require("./../app/api/addressApi.js");
 const rpcApi = require("./../app/api/rpcApi.js");
-const btcQuotes = require("./../app/coins/btcQuotes.js");
+const xyzpubApi = require("./../app/api/xyzpubApi.js");
+const rpcAccess = require("./../app/rpcAccess.js");
 
 const forceCsrf = csrfApi({ ignoreMethods: [] });
 
-let noTxIndexMsg = "\n\nYour node does not have **txindex** enabled. Without it, you can only lookup wallet, mempool, and recently confirmed transactions by their **txid**. Searching for non-wallet transactions that were confirmed more than "+config.noTxIndexSearchDepth+" blocks ago is only possible if the confirmed block height is available.";
+let noTxIndexMsg = "\n\nYour node does not have **txindex** enabled. Without it, you can only lookup mempool and recently confirmed transactions by their **txid**. Searching for transactions that were confirmed more than "+config.noTxIndexSearchDepth+" blocks ago is only possible if the confirmed block height is available.";
+
+const rpcAuthRequiredMsg = "RPC Terminal / Browser require authentication. Set an authentication password via the 'BTCEXP_BASIC_AUTH_PASSWORD' environment variable (see .env-sample file for more info).";
+
+// The RPC pages are for whoever has the password, or for everybody on a demo site.
+const canOpenRpcPages = (req) => (config.demoSite || req.authenticated);
+
+const isRpcAllowed = (method, params) => (config.rpcAllowAll || rpcAccess.isAllowed(method, params));
+
+const rpcRefusedMessage = (method) => {
+	const subcommands = rpcAccess.allowedSubcommands(method);
+
+	return "Sorry, only read-only RPC commands can be executed here"
+		+ (subcommands ? `, for ${method}: ${subcommands.join(", ")}` : "")
+		+ ". The list of allowed commands is in app/rpcAccess.js.";
+};
 
 router.get("/", asyncHandler(async (req, res, next) => {
 	try {
-		if (req.session.host == null || req.session.host.trim() == "") {
-			if (req.cookies['rpc-host']) {
-				res.locals.host = req.cookies['rpc-host'];
-			}
-
-			if (req.cookies['rpc-port']) {
-				res.locals.port = req.cookies['rpc-port'];
-			}
-
-			if (req.cookies['rpc-username']) {
-				res.locals.username = req.cookies['rpc-username'];
-			}
-
-			res.render("connect");
-			res.end();
-
-			return;
-		}
-
 		const { perfId, perfResults } = utils.perfLogNewItem({action:"homepage"});
 		res.locals.perfId = perfId;
 
@@ -66,7 +53,8 @@ router.get("/", asyncHandler(async (req, res, next) => {
 		res.locals.offset = 0;
 		res.locals.sort = "desc";
 
-		let feeConfTargets = [1, 6, 144, 1008];
+		// next block, 1 hour, 12 hours, 1 day
+		let feeConfTargets = [1, 24, 288, 576];
 		res.locals.feeConfTargets = feeConfTargets;
 
 
@@ -100,13 +88,22 @@ router.get("/", asyncHandler(async (req, res, next) => {
 		}, perfResults));
 
 		promises.push(utils.timePromise("homepage.getNetworkHashrate", async () => {
-			res.locals.hashrate7d = await coreApi.getNetworkHashrate(1008);
+			res.locals.hashrate7d = await coreApi.getNetworkHashrate(7 * coinConfig.blocksPerDay);
 		}, perfResults));
 
 		promises.push(utils.timePromise("homepage.getNetworkHashrate", async () => {
-			res.locals.hashrate30d = await coreApi.getNetworkHashrate(4320);
+			res.locals.hashrate30d = await coreApi.getNetworkHashrate(30 * coinConfig.blocksPerDay);
 		}, perfResults));
 
+
+
+		promises.push(utils.timePromise("homepage.getMasternodeCount", async () => {
+			res.locals.masternodeCount = await coreApi.getMasternodeCount();
+		}, perfResults));
+
+		promises.push(utils.timePromise("homepage.getBestChainLock", async () => {
+			res.locals.bestChainLock = await coreApi.getBestChainLock();
+		}, perfResults));
 
 
 		const getblockchaininfo = await utils.timePromise("homepage.getBlockchainInfo", async () => {
@@ -115,9 +112,8 @@ router.get("/", asyncHandler(async (req, res, next) => {
 
 
 		res.locals.getblockchaininfo = getblockchaininfo;
+		res.locals.rewardReduction = utils.nextRewardReductionEstimates(getblockchaininfo.blocks);
 
-		res.locals.difficultyPeriod = parseInt(Math.floor(getblockchaininfo.blocks / coinConfig.difficultyAdjustmentBlockCount));
-			
 
 		let blockHeights = [];
 		if (getblockchaininfo.blocks) {
@@ -145,79 +141,12 @@ router.get("/", asyncHandler(async (req, res, next) => {
 			}
 		}, perfResults));
 
-		promises.push(utils.timePromise("homepage.getBlockHeaderByHeight", async () => {
-			let h = coinConfig.difficultyAdjustmentBlockCount * res.locals.difficultyPeriod;
-			res.locals.difficultyPeriodFirstBlockHeader = await coreApi.getBlockHeaderByHeight(h);
-		}, perfResults));
-
 		promises.push(utils.timePromise("homepage.getBlocksByHeight", async () => {
-			const latestBlocks = await coreApi.getBlocksByHeight(blockHeights);
-			
-			res.locals.latestBlocks = latestBlocks;
-			res.locals.blocksUntilDifficultyAdjustment = ((res.locals.difficultyPeriod + 1) * coinConfig.difficultyAdjustmentBlockCount) - latestBlocks[0].height;
+			res.locals.latestBlocks = await coreApi.getBlocksByHeight(blockHeights);
 		}));
-
-		
-		let targetBlocksPerDay = 24 * 60 * 60 / global.coinConfig.targetBlockTimeSeconds;
-		res.locals.targetBlocksPerDay = targetBlocksPerDay;
-
-		if (false && getblockchaininfo.chain !== 'regtest') {
-			/*promises.push(new Promise(async (resolve, reject) => {
-				res.locals.txStats = await utils.timePromise("homepage.getTxStats", coreApi.getTxStats(targetBlocksPerDay / 4, -targetBlocksPerDay, "latest"));
-				
-				resolve();
-			}));*/
-
-			let chainTxStatsIntervals = [ [targetBlocksPerDay, "24 hours"], [7 * targetBlocksPerDay, "7 days"], [30 * targetBlocksPerDay, "30 days"] ]
-				.filter(dat => dat[0] <= getblockchaininfo.blocks);
-
-			res.locals.chainTxStats = {};
-			for (let i = 0; i < chainTxStatsIntervals.length; i++) {
-				promises.push(utils.timePromise(`homepage.getChainTxStats.${chainTxStatsIntervals[i][0]}`, async () => {
-					res.locals.chainTxStats[chainTxStatsIntervals[i][0]] = await coreApi.getChainTxStats(chainTxStatsIntervals[i][0]);
-				}, perfResults));
-			}
-
-			chainTxStatsIntervals.push([-1, "All time"]);
-			res.locals.chainTxStatsIntervals = chainTxStatsIntervals;
-
-			promises.push(utils.timePromise("homepage.getChainTxStats.allTime", async () => {
-				res.locals.chainTxStats[-1] = await coreApi.getChainTxStats(getblockchaininfo.blocks - 1);
-			}, perfResults));
-		}
-
-		/*promises.push(utils.timePromise("homepage.getblocktemplate", async () => {
-			let nextBlockEstimate = await utils.timePromise("homepage.getNextBlockEstimate", async () => {
-				return await coreApi.getNextBlockEstimate();
-			}, perfResults);
-
-
-			res.locals.nextBlockTemplate = nextBlockEstimate.blockTemplate;
-			res.locals.nextBlockFeeRateGroups = nextBlockEstimate.feeRateGroups;
-
-			res.locals.nextBlockMinFeeRate = nextBlockEstimate.minFeeRate;
-			res.locals.nextBlockMaxFeeRate = nextBlockEstimate.maxFeeRate;
-			res.locals.nextBlockMinFeeTxid = nextBlockEstimate.minFeeTxid;
-			res.locals.nextBlockMaxFeeTxid = nextBlockEstimate.maxFeeTxid;
-
-			res.locals.nextBlockTotalFees = nextBlockEstimate.totalFees;
-		
-		}, perfResults));*/
 
 
 		await utils.awaitPromises(promises);
-
-
-
-		let eraStartBlockHeader = res.locals.difficultyPeriodFirstBlockHeader;
-		let currentBlock = res.locals.latestBlocks[0];
-
-		res.locals.difficultyAdjustmentData = utils.difficultyAdjustmentEstimates(eraStartBlockHeader, currentBlock);
-
-		res.locals.nextHalvingData = utils.nextHalvingEstimates(
-			res.locals.difficultyPeriodFirstBlockHeader,
-			res.locals.latestBlocks[0],
-			res.locals.difficultyAdjustmentData);
 
 
 
@@ -254,8 +183,12 @@ router.get("/node-details", asyncHandler(async (req, res, next) => {
 			res.locals.getblockchaininfo = await coreApi.getBlockchainInfo();
 		}, perfResults));
 
-		promises.push(utils.timePromise("node-details.getDeploymentInfo", async () => {
-			res.locals.getdeploymentinfo = await coreApi.getDeploymentInfo();
+		promises.push(utils.timePromise("node-details.getSporks", async () => {
+			res.locals.sporks = await coreApi.getSporks();
+		}, perfResults));
+
+		promises.push(utils.timePromise("node-details.getBestChainLock", async () => {
+			res.locals.bestChainLock = await coreApi.getBestChainLock();
 		}, perfResults));
 
 		promises.push(utils.timePromise("node-details.getNetworkInfo", async () => {
@@ -297,7 +230,6 @@ router.get("/node-details", asyncHandler(async (req, res, next) => {
 
 router.get("/mempool-summary", asyncHandler(async (req, res, next) => {
 	try {
-		res.locals.satoshiPerByteBucketMaxima = coinConfig.feeSatoshiPerByteBucketMaxima;
 
 		await utils.timePromise("mempool-summary/render", async () => {
 			res.render("mempool-summary");
@@ -371,57 +303,6 @@ router.get("/peers", asyncHandler(async (req, res, next) => {
 	}
 }));
 
-router.post("/connect", function(req, res, next) {
-	let host = req.body.host;
-	let port = req.body.port;
-	let username = req.body.username;
-	let password = req.body.password;
-
-	res.cookie('rpc-host', host);
-	res.cookie('rpc-port', port);
-	res.cookie('rpc-username', username);
-
-	req.session.host = host;
-	req.session.port = port;
-	req.session.username = username;
-
-	let newClient = new bitcoinCore({
-		host: host,
-		port: port,
-		username: username,
-		password: password,
-		timeout: 30000
-	});
-
-	debugLog("created new rpc client: " + newClient);
-
-	global.rpcClient = newClient;
-
-	req.session.userMessage = "<span class='font-weight-bold'>Connected via RPC</span>: " + username + " @ " + host + ":" + port;
-	req.session.userMessageType = "success";
-
-	res.redirect("/");
-});
-
-router.get("/disconnect", function(req, res, next) {
-	res.cookie('rpc-host', "");
-	res.cookie('rpc-port', "");
-	res.cookie('rpc-username', "");
-
-	req.session.host = "";
-	req.session.port = "";
-	req.session.username = "";
-
-	debugLog("destroyed rpc client.");
-
-	global.rpcClient = null;
-
-	req.session.userMessage = "Disconnected from node.";
-	req.session.userMessageType = "success";
-
-	res.redirect("/");
-});
-
 router.get("/changeSetting", function(req, res, next) {
 	if (req.query.name) {
 		if (!req.session.userSettings) {
@@ -429,14 +310,14 @@ router.get("/changeSetting", function(req, res, next) {
 		}
 
 		if (typeof req.query.name !== "string" || typeof req.query.value !== "string") {
-			res.redirect(req.headers.referer);
+			res.redirect(req.headers.referer || config.baseUrl);
 
 			return;
 		}
 
 		if (req.query.name == "userTzOffset") {
-			if (parseFloat(req.query.value) == NaN) {
-				res.redirect(req.headers.referer);
+			if (isNaN(parseFloat(req.query.value))) {
+				res.redirect(req.headers.referer || config.baseUrl);
 
 				return;
 			}
@@ -450,7 +331,7 @@ router.get("/changeSetting", function(req, res, next) {
 		res.cookie("user-settings", JSON.stringify(userSettings));
 	}
 
-	res.redirect(req.headers.referer);
+	res.redirect(req.headers.referer || config.baseUrl);
 });
 
 router.get("/session-data", function(req, res, next) {
@@ -481,7 +362,7 @@ router.get("/session-data", function(req, res, next) {
 		}
 	}
 
-	res.redirect(req.headers.referer);
+	res.redirect(req.headers.referer || config.baseUrl);
 });
 
 router.get("/user-settings", asyncHandler(async (req, res, next) => {
@@ -624,20 +505,15 @@ router.get("/mining-summary", asyncHandler(async (req, res, next) => {
 
 router.get("/xyzpub/:extendedPubkey", asyncHandler(async (req, res, next) => {
 	try {
-		const extendedPubkey = req.params.extendedPubkey;
+		const extendedPubkey = utils.asAddress(req.params.extendedPubkey);
 		res.locals.extendedPubkey = extendedPubkey;
 
 		
-		let limit = 20;
-		if (req.query.limit) {
-			limit = parseInt(req.query.limit);
-		}
+		// every address costs a few calls to the node
+		const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 20));
 		res.locals.limit = limit;
 
-		let offset = 0;
-		if (req.query.offset) {
-			offset = parseInt(req.query.offset);
-		}
+		const offset = Math.max(0, parseInt(req.query.offset) || 0);
 		res.locals.offset = offset;
 
 		
@@ -646,171 +522,32 @@ router.get("/xyzpub/:extendedPubkey", asyncHandler(async (req, res, next) => {
 		res.locals.metaTitle = `Extended Public Key: ${utils.ellipsizeMiddle(extendedPubkey, 24)}`;
 
 
-		res.locals.relatedKeys = [];
-
-		const xpub_tpub = global.activeBlockchain == "main" ? "xpub" : "tpub";
-		const ypub_upub = global.activeBlockchain == "main" ? "ypub" : "upub";
-		const zpub_vpub = global.activeBlockchain == "main" ? "zpub" : "vpub";
-
-		res.locals.pubkeyType = "Unknown";
-		res.locals.bip32Path = "Unknown";
-		res.locals.pubkeyTypeDesc = null;
-		res.locals.keyType = extendedPubkey.substring(0, 4);
-
-		// if xpub/ypub/zpub convert to address under path m/0/0
-		if (extendedPubkey.match(/^(xpub|tpub).*$/)) {
-			res.locals.pubkeyType = "P2PKH";
-			res.locals.pubkeyTypeDesc = "Pay to Public Key Hash";
-			res.locals.bip32Path = "m/44'/0'";
-
-			
-			let xpub = extendedPubkey;
-			if (!extendedPubkey.startsWith(xpub_tpub)) {
-				xpub = utils.xpubChangeVersionBytes(extendedPubkey, xpub_tpub);
-			}
-
-			res.locals.receiveAddresses = utils.bip32Addresses(extendedPubkey, "p2pkh", 0, limit, offset);
-			res.locals.changeAddresses = utils.bip32Addresses(extendedPubkey, "p2pkh", 1, limit, offset);
-
-			if (!extendedPubkey.startsWith(xpub_tpub)) {
-				res.locals.relatedKeys.push({
-					keyType: xpub_tpub,
-					key: utils.xpubChangeVersionBytes(xpub, xpub_tpub),
-					bip32Path: "m/44'/0'",
-					outputType: "P2PKH",
-					firstAddresses: utils.bip32Addresses(xpub, "p2pkh", 0, 3, 0)
-				});
-			}
-
-			res.locals.relatedKeys.push({
-				keyType: xpub_tpub,
-				key: extendedPubkey,
-				bip32Path: "m/44'/0'",
-				outputType: "P2PKH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2pkh", 0, 3, 0)
-			});
-
-			res.locals.relatedKeys.push({
-				keyType: ypub_upub,
-				key: utils.xpubChangeVersionBytes(xpub, ypub_upub),
-				bip32Path: "m/49'/0'",
-				outputType: "P2WPKH in P2SH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2sh(p2wpkh)", 0, 3, 0)
-			});
-
-			res.locals.relatedKeys.push({
-				keyType: zpub_vpub,
-				key: utils.xpubChangeVersionBytes(xpub, zpub_vpub),
-				bip32Path: "m/84'/0'",
-				outputType: "P2WPKH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2wpkh", 0, 3, 0)
-			});
-
-		} else if (extendedPubkey.match(/^(ypub|upub).*$/)) {
-			res.locals.pubkeyType = "P2WPKH in P2SH";
-			res.locals.pubkeyTypeDesc = "Pay to Witness Public Key Hash (P2WPKH) wrapped inside Pay to Script Hash (P2SH), aka Wrapped Segwit";
-			res.locals.bip32Path = "m/49'/0'";
-
-			const xpub = utils.xpubChangeVersionBytes(extendedPubkey, xpub_tpub);
-
-			res.locals.receiveAddresses = utils.bip32Addresses(xpub, "p2sh(p2wpkh)", 0, limit, offset);
-			res.locals.changeAddresses = utils.bip32Addresses(xpub, "p2sh(p2wpkh)", 1, limit, offset);
-
-			res.locals.relatedKeys.push({
-				keyType: xpub_tpub,
-				key: xpub,
-				bip32Path: "m/44'/0'",
-				outputType: "P2PKH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2pkh", 0, 3, 0)
-			});
-
-			res.locals.relatedKeys.push({
-				keyType: ypub_upub,
-				key: extendedPubkey,
-				bip32Path: "m/49'/0'",
-				outputType: "P2WPKH in P2SH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2sh(p2wpkh)", 0, 3, 0)
-			});
-
-			res.locals.relatedKeys.push({
-				keyType: zpub_vpub,
-				key: utils.xpubChangeVersionBytes(xpub, zpub_vpub),
-				bip32Path: "m/84'/0'",
-				outputType: "P2WPKH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2wpkh", 0, 3, 0)
-			});
-
-		} else if (extendedPubkey.match(/^(zpub|vpub).*$/)) {
-			res.locals.pubkeyType = "P2WPKH";
-			res.locals.pubkeyTypeDesc = "Pay to Witness Public Key Hash, aka Native Segwit";
-			res.locals.bip32Path = "m/84'/0'";
-
-			const xpub = utils.xpubChangeVersionBytes(extendedPubkey, xpub_tpub);
-
-			res.locals.receiveAddresses = utils.bip32Addresses(xpub, "p2wpkh", 0, limit, offset);
-			res.locals.changeAddresses = utils.bip32Addresses(xpub, "p2wpkh", 1, limit, offset);
-
-			res.locals.relatedKeys.push({
-				keyType: xpub_tpub,
-				key: xpub,
-				bip32Path: "m/44'/0'",
-				outputType: "P2PKH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2pkh", 0, 3, 0)
-			});
-
-			res.locals.relatedKeys.push({
-				keyType: ypub_upub,
-				key: utils.xpubChangeVersionBytes(xpub, ypub_upub),
-				bip32Path: "m/49'/0'",
-				outputType: "P2WPKH in P2SH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2sh(p2wpkh)", 0, 3, 0)
-			});
-
-			res.locals.relatedKeys.push({
-				keyType: zpub_vpub,
-				key: extendedPubkey,
-				bip32Path: "m/84'/0'",
-				outputType: "P2WPKH",
-				firstAddresses: utils.bip32Addresses(xpub, "p2wpkh", 0, 3, 0)
-			});
-
-		} else if (extendedPubkey.startsWith("Ypub")) {
-			res.locals.pubkeyType = "Multi-Sig P2WSH in P2SH";
-			res.locals.bip32Path = "-";
-
-		} else if (extendedPubkey.startsWith("Zpub")) {
-			res.locals.pubkeyType = "Multi-Sig P2WSH";
-			res.locals.bip32Path = "-";
+		if (!xyzpubApi.isExtendedPubkey(extendedPubkey)) {
+			throw new Error("This is no extended public key of this network");
 		}
 
-		// Cumulate balanceSat of all addresses
-		res.locals.balanceSat = 0;
+		res.locals.keyDetails = xyzpubApi.getKeyDetails(extendedPubkey);
 
-		// Loop over the 2 types addresses (first receive and then change)
-		let allAddresses = [res.locals.receiveAddresses, res.locals.changeAddresses];
-		res.locals.receiveAddresses = [];
-		res.locals.changeAddresses = [];
-		for (let i = 0; i < allAddresses.length; i++) {
-			// Duplicate addresses and change them to addressDetails objects with 3 properties (address, balanceSat, txCount)
-			let addresses = [...allAddresses[i]];
-			for (let j = 0; j < addresses.length; j++) {
-				const address = addresses[j];
-				const validateaddressResult = await coreApi.getAddress(address);
+		// null without the node's address index
+		const addressSummary = async (address) => {
+			const { addressDetails } = await addressApi.getAddressDetails(address, "desc", 0, 0);
 
-				// No need to paginate request => use a high limit value
-				const addressDetailsResult = await addressApi.getAddressDetails(address, validateaddressResult.scriptPubKey, "desc", 100, 0);
+			return {
+				address: address,
+				balanceSat: (addressDetails ? addressDetails.balanceSat : null),
+				txCount: (addressDetails ? addressDetails.txCount : null)
+			};
+		};
 
-				// In case of errors, we just skip this address result
-				if (Array.isArray(addressDetailsResult.errors) && addressDetailsResult.errors.length == 0) {
-					res.locals.balanceSat += addressDetailsResult.addressDetails.balanceSat;
-					const addressDetails = { ...addressDetailsResult.addressDetails, address};
-					if (i == 0)
-						res.locals.receiveAddresses.push(addressDetails);
-					else
-						res.locals.changeAddresses.push(addressDetails);
-				}
-			}
-		}
+		const [ receiveAddresses, changeAddresses ] = await Promise.all([0, 1].map(account => {
+			return Promise.all(xyzpubApi.getXpubAddresses(extendedPubkey, account, limit, offset).map(addressSummary));
+		}));
+
+		res.locals.receiveAddresses = receiveAddresses;
+		res.locals.changeAddresses = changeAddresses;
+
+		const allAddresses = [ ...receiveAddresses, ...changeAddresses ];
+		res.locals.balanceSat = (allAddresses.some(x => x.balanceSat == null) ? null : allAddresses.reduce((sum, x) => sum + x.balanceSat, 0));
 
 		await utils.timePromise("extended-public-key.render", async () => {
 			res.render("extended-public-key");
@@ -832,10 +569,6 @@ router.get("/xyzpub/:extendedPubkey", asyncHandler(async (req, res, next) => {
 }));
 
 router.get("/block-stats", asyncHandler(async (req, res, next) => {
-	if (semver.lt(global.btcNodeSemver, rpcApi.minRpcVersions.getblockstats)) {
-		res.locals.rpcApiUnsupportedError = {rpc:"getblockstats", version:rpcApi.minRpcVersions.getblockstats};
-	}
-
 	try {
 		const getblockchaininfo = await coreApi.getBlockchainInfo();
 		res.locals.currentBlockHeight = getblockchaininfo.blocks;
@@ -863,64 +596,14 @@ router.get("/mining-template", asyncHandler(async (req, res, next) => {
 }));
 
 router.get("/next-block", asyncHandler(async (req, res, next) => {
-	const blockTemplate = await coreApi.getBlockTemplate();
+	try {
+		res.locals.nextBlock = await coreApi.getNextBlockEstimate();
 
-	res.locals.minFeeRate = 1000000;
-	res.locals.maxFeeRate = -1;
-	res.locals.medianFeeRate = -1;
-
-	const parentTxIndexes = new Set();
-	blockTemplate.transactions.forEach(tx => {
-		if (tx.depends && tx.depends.length > 0) {
-			tx.depends.forEach(index => {
-				parentTxIndexes.add(index);
-			});
-		}
-	});
-
-	let txIndex = 1;
-	let feeRates = [];
-	blockTemplate.transactions.forEach(tx => {
-		let feeRate = tx.fee / tx.weight * 4;
-
-		if (tx.depends && tx.depends.length > 0) {
-			let totalFee = tx.fee;
-			let totalWeight = tx.weight;
-
-			tx.depends.forEach(index => {
-				totalFee += blockTemplate.transactions[index - 1].fee;
-				totalWeight += blockTemplate.transactions[index - 1].weight;
-			});
-
-			tx.avgFeeRate = totalFee / totalWeight * 4;
-		}
-
-		// txs that are ancestors should not be included in min/max
-		// calculations since their native fee rate is different than
-		// their effective fee rate (which takes descendant fee rates
-		// into account)
-		if (!parentTxIndexes.has(txIndex) && (!tx.depends || tx.depends.length == 0)) {
-			feeRates.push(feeRate);
-
-			if (feeRate > res.locals.maxFeeRate) {
-				res.locals.maxFeeRate = feeRate;
-			}
-
-			if (feeRate < res.locals.minFeeRate) {
-				res.locals.minFeeRate = feeRate;
-			}
-		}
-
-		txIndex++;
-	});
-
-	if (feeRates.length > 0) {
-		res.locals.medianFeeRate = feeRates[Math.floor(feeRates.length / 2)];
+	} catch (err) {
+		// the node gives no template while it is still syncing, or without peers
+		res.locals.userMessage = "The node has no template for the next block: " + err;
 	}
 
-	res.locals.blockTemplate = blockTemplate;
-
-	
 	await utils.timePromise("next-block.render", async () => {
 		res.render("next-block");
 	});
@@ -948,37 +631,18 @@ router.post("/search", function(req, res, next) {
 
 	req.session.query = req.body.query;
 	
-	// xpub/ypub/zpub -> redirect: /xyzpub/XXX
-	if (rawCaseQuery.match(/^(xpub|ypub|zpub|Ypub|Zpub).*$/)) {
+	if (xyzpubApi.isExtendedPubkey(rawCaseQuery)) {
 		res.redirect(`./xyzpub/${rawCaseQuery}`);
-		
+
 		return;
 	}
 
-	// tpub/upub/vpub -> redirect: /xyzpub/XXX
-	if (rawCaseQuery.match(/^(tpub|upub|vpub|Upub|Vpub).*$/)) {
-		res.redirect(`./xyzpub/${rawCaseQuery}`);
-		
-		return;
-	}
-	
-	
 	// Support txid@height lookups
 	if (/^[a-f0-9]{64}@\d+$/.test(query)) {
 		return res.redirect("./tx/" + query);
 	}
 
-	let parseAddressData = utils.tryParseAddress(rawCaseQuery);
-
-	if (false) {
-		if (parseAddressData.errors) {
-			parseAddressData.errors.forEach(err => {
-				utils.logError("19238rfehdusd", err, {address:query});
-			});
-		}
-	}
-
-	if (parseAddressData.parsedAddress) {
+	if (utils.tryParseAddress(rawCaseQuery)) {
 		res.redirect("./address/" + rawCaseQuery);
 
 	} else if (query.length == 64) {
@@ -1089,22 +753,8 @@ router.get("/block-height/:blockHeight", asyncHandler(async (req, res, next) => 
 		await utils.awaitPromises(promises);
 
 
-		if (global.specialBlocks && global.specialBlocks[res.locals.result.getblock.hash]) {
-			let funInfo = global.specialBlocks[res.locals.result.getblock.hash];
-
-			res.locals.metaTitle = funInfo.summary;
-
-			if (funInfo.alertBodyHtml) {
-				res.locals.metaDesc = funInfo.alertBodyHtml.replace(/<\/?("[^"]*"|'[^']*'|[^>])*(>|$)/g, "");
-
-			} else {
-				res.locals.metaDesc = "";
-			}
-		} else {
-			res.locals.metaTitle = `Bitcoin Block #${blockHeight.toLocaleString()}`;
-			res.locals.metaDesc = "";
-		}
-		
+		res.locals.metaTitle = `GoByte Block #${blockHeight.toLocaleString()}`;
+		res.locals.metaDesc = "";
 
 		await utils.timePromise("block-height.render", async () => {
 			res.render("block");
@@ -1126,11 +776,11 @@ router.get("/block-height/:blockHeight", asyncHandler(async (req, res, next) => 
 }));
 
 router.get("/block/:blockHash", asyncHandler(async (req, res, next) => {
+	const blockHash = utils.asHash(req.params.blockHash);
+
 	try {
 		const { perfId, perfResults } = utils.perfLogNewItem({action:"block"});
 		res.locals.perfId = perfId;
-
-		let blockHash = utils.asHash(req.params.blockHash);
 
 		res.locals.blockHash = blockHash;
 
@@ -1190,24 +840,9 @@ router.get("/block/:blockHash", asyncHandler(async (req, res, next) => {
 		await utils.awaitPromises(promises);
 
 
-		if (global.specialBlocks && global.specialBlocks[res.locals.result.getblock.hash]) {
-			let funInfo = global.specialBlocks[res.locals.result.getblock.hash];
+		res.locals.metaTitle = `GoByte Block ${utils.ellipsizeMiddle(res.locals.result.getblock.hash, 16)}`;
+		res.locals.metaDesc = "";
 
-			res.locals.metaTitle = funInfo.summary;
-
-			if (funInfo.alertBodyHtml) {
-				res.locals.metaDesc = funInfo.alertBodyHtml.replace(/<\/?("[^"]*"|'[^']*'|[^>])*(>|$)/g, "");
-
-			} else {
-				res.locals.metaDesc = "";
-			}
-
-		} else {
-			res.locals.metaTitle = `Bitcoin Block ${utils.ellipsizeMiddle(res.locals.result.getblock.hash, 16)}`;
-			res.locals.metaDesc = "";
-		}
-
-		
 		await utils.timePromise("block.render", async () => {
 			res.render("block");
 		}, perfResults);
@@ -1227,93 +862,6 @@ router.get("/block/:blockHash", asyncHandler(async (req, res, next) => {
 	}
 }));
 
-router.get("/predicted-blocks", asyncHandler(async (req, res, next) => {
-	try {
-		res.locals.satoshiPerByteBucketMaxima = coinConfig.feeSatoshiPerByteBucketMaxima;
-
-		res.render("predicted-blocks");
-
-		next();
-
-	} catch (err) {
-		utils.logError("2083ryw0efghsu", err);
-					
-		res.locals.userMessage = "Error building page: " + err;
-
-		res.render("predicted-blocks");
-
-		next();
-	}
-}));
-
-router.get("/predicted-blocks-old", asyncHandler(async (req, res, next) => {
-	try {
-		const mempoolTxids = await utils.timePromise("predicted-blocks.getAllMempoolTxids", coreApi.getAllMempoolTxids());
-		let mempoolTxSummaries = await coreApi.getMempoolTxSummaries(mempoolTxids, Math.random().toString(36).substr(2, 5), (x) => {});
-
-		const blockTemplate = {weight: 0, totalFees: new Decimal(0), vB: 0, txCount:0, txids: []};
-		const blocks = [];
-		
-		mempoolTxSummaries.sort((a, b) => {
-			let aFeeRate = (a.f + a.af) / (a.w + a.asz * 4);
-			let bFeeRate = (b.f + b.af) / (b.w + b.asz * 4);
-
-			if (aFeeRate > bFeeRate) {
-				return -1;
-
-			} else if (aFeeRate < bFeeRate) {
-				return 1;
-
-			} else {
-				return a.key.localeCompare(b.key);
-			}
-		});
-
-		res.locals.topTxs = mempoolTxSummaries.slice(0, 20);
-
-		let currentBlock = Object.assign({}, blockTemplate);
-
-		for (let i = 0; i < mempoolTxSummaries.length; i++) {
-			const tx = mempoolTxSummaries[i];
-
-			tx.frw = tx.f / tx.w;
-			tx.fr = tx.f / tx.sz;
-
-			if ((currentBlock.weight + tx.w) > coinConfig.maxBlockWeight) {
-				// this tx doesn't fit in the current block we're building
-				// so let's finish this one up and add it to the list
-				currentBlock.avgFee = currentBlock.totalFees.dividedBy(currentBlock.txCount);
-				currentBlock.avgFeeRate = currentBlock.totalFees.dividedBy(currentBlock.vB);
-
-				blocks.push(currentBlock);
-
-				// ...and start a new block
-				currentBlock = Object.assign({}, blockTemplate);
-				console.log(JSON.stringify(currentBlock));
-			}
-
-			currentBlock.txCount++;
-			currentBlock.weight += tx.w;
-			currentBlock.totalFees = currentBlock.totalFees.plus(new Decimal(tx.f));
-			currentBlock.vB += tx.sz;
-			//currentBlock.txids.push(tx.key);
-		}
-
-		res.locals.projectedBlocks = blocks;
-
-		res.render("predicted-blocks");
-
-		next();
-
-	} catch (err) {
-		res.locals.pageErrors.push(utils.logError("234efuewgew", err));
-
-		res.render("predicted-blocks");
-
-		next();
-	}
-}));
-
 router.get("/block-analysis/:blockHashOrHeight", function(req, res, next) {
 	let blockHashOrHeight = utils.asHashOrHeight(req.params.blockHashOrHeight);
 
@@ -1321,10 +869,6 @@ router.get("/block-analysis/:blockHashOrHeight", function(req, res, next) {
 		res.locals.blockHash = blockHash;
 
 		res.locals.result = {};
-
-		let txResults = [];
-
-		let promises = [];
 
 		res.locals.result = {};
 
@@ -1348,17 +892,31 @@ router.get("/block-analysis/:blockHashOrHeight", function(req, res, next) {
 	if (!isNaN(blockHashOrHeight)) {
 		coreApi.getBlockByHeight(parseInt(blockHashOrHeight)).then(function(blockByHeight) {
 			goWithBlockHash(blockByHeight.hash);
+
+		}).catch(function(err) {
+			res.locals.pageErrors.push(utils.logError("0a8f7s6df5", err));
+
+			res.render("block-analysis");
+
+			next();
 		});
 	} else {
 		goWithBlockHash(blockHashOrHeight);
 	}
 });
 
-router.get("/block-analysis", function(req, res, next) {
+router.get("/block-analysis", asyncHandler(async (req, res, next) => {
+	const getblockchaininfo = await coreApi.getBlockchainInfo();
+	const reductionInterval = coinConfig.rewardReductionInterval(getblockchaininfo.chain);
+
+	// the premine, two round numbers, the first two reward reductions and the newest block
+	res.locals.exampleHeights = [ 1, 100000, reductionInterval + 1, 2 * reductionInterval + 1, 1000000 ].filter(x => x < getblockchaininfo.blocks);
+	res.locals.exampleHeights.push(getblockchaininfo.blocks);
+
 	res.render("block-analysis-search");
 
 	next();
-});
+}));
 
 router.get("/tx/:transactionId@:blockHeight", asyncHandler(async (req, res, next) => {
 	req.query.blockHeight = req.params.blockHeight;
@@ -1369,11 +927,11 @@ router.get("/tx/:transactionId@:blockHeight", asyncHandler(async (req, res, next
 
 
 router.get("/tx/:transactionId", asyncHandler(async (req, res, next) => {
+	const txid = utils.asHash(req.params.transactionId);
+
 	try {
 		const { perfId, perfResults } = utils.perfLogNewItem({action:"transaction"});
 		res.locals.perfId = perfId;
-
-		let txid = utils.asHash(req.params.transactionId);
 
 		let output = -1;
 		if (req.query.output) {
@@ -1411,7 +969,7 @@ router.get("/tx/:transactionId", asyncHandler(async (req, res, next) => {
 		let tx = rawTxResult.transactions[0];
 
 		res.locals.tx = tx;
-		res.locals.isCoinbaseTx = tx.vin[0].coinbase;
+		res.locals.isCoinbaseTx = utils.isCoinbaseTx(tx);
 
 
 		res.locals.result.getrawtransaction = tx;
@@ -1437,21 +995,8 @@ router.get("/tx/:transactionId", asyncHandler(async (req, res, next) => {
 
 		await utils.awaitPromises(promises);
 
-		if (global.specialTransactions && global.specialTransactions[txid]) {
-			let funInfo = global.specialTransactions[txid];
-
-			res.locals.metaTitle = funInfo.summary;
-
-			if (funInfo.alertBodyHtml) {
-				res.locals.metaDesc = funInfo.alertBodyHtml.replace(/<\/?("[^"]*"|'[^']*'|[^>])*(>|$)/g, "");
-
-			} else {
-				res.locals.metaDesc = "";
-			}
-		} else {
-			res.locals.metaTitle = `Bitcoin Transaction ${utils.ellipsizeMiddle(txid, 16)}`;
-			res.locals.metaDesc = "";
-		}
+		res.locals.metaTitle = `GoByte Transaction ${utils.ellipsizeMiddle(txid, 16)}`;
+		res.locals.metaDesc = "";
 
 		res.locals.perfResults = perfResults;
 		
@@ -1518,11 +1063,11 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 		}
 
 		if (req.query.sort) {
-			sort = req.query.sort;
+			sort = (req.query.sort == "asc" ? "asc" : "desc");
 		}
 
 
-		res.locals.metaTitle = `Bitcoin Address ${address}`;
+		res.locals.metaTitle = `GoByte Address ${address}`;
 
 		res.locals.address = address;
 		res.locals.limit = limit;
@@ -1530,22 +1075,12 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 		res.locals.sort = sort;
 		res.locals.paginationBaseUrl = `./address/${address}?sort=${sort}`;
 		res.locals.transactions = [];
-		res.locals.addressApiSupport = addressApi.getCurrentAddressApiFeatureSupport();
 		
 		res.locals.result = {};
 
-		let parseAddressData = utils.tryParseAddress(address);
-
-		if (parseAddressData.parsedAddress) {
-			//console.log("address.parse: " + JSON.stringify(parseAddressData));
-
-			res.locals.addressObj = parseAddressData.parsedAddress;
-			res.locals.addressEncoding = parseAddressData.encoding;
-
-		} else if (parseAddressData.errors) {
-			parseAddressData.errors.forEach(err => {
-				res.locals.pageErrors.push(utils.logError("ParseAddressError", err));
-			});
+		res.locals.addressObj = utils.tryParseAddress(address);
+		if (!res.locals.addressObj) {
+			throw new Error("This is no address of this network");
 		}
 
 
@@ -1565,13 +1100,8 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 		let promises = [];
 
 		if (!res.locals.crawlerBot) {
-			let addrScripthash = hexEnc.stringify(sha256(hexEnc.parse(validateaddressResult.scriptPubKey)));
-			addrScripthash = addrScripthash.match(/.{2}/g).reverse().join("");
-
-			res.locals.electrumScripthash = addrScripthash;
-
 			promises.push(utils.timePromise("address.getAddressDetails", async () => {
-				const addressDetailsResult = await addressApi.getAddressDetails(address, validateaddressResult.scriptPubKey, sort, limit, offset);
+				const addressDetailsResult = await addressApi.getAddressDetails(address, sort, limit, offset);
 				let addressDetails = addressDetailsResult.addressDetails;
 
 				if (addressDetailsResult.errors) {
@@ -1591,64 +1121,25 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 						addressDetails.txCount = "0";
 					}
 
-					if (addressDetails.txids) {
-						let txids = addressDetails.txids;
+					if (addressDetails.txids && !global.txindexAvailable) {
+						res.locals.addressDetailsErrors = [ "The node has no transaction index" ];
 
-						// if the active addressApi gives us blockHeightsByTxid, it saves us work, so try to use it
-						let blockHeightsByTxid = {};
-						if (addressDetails.blockHeightsByTxid) {
-							blockHeightsByTxid = addressDetails.blockHeightsByTxid;
-						}
-
+					} else if (addressDetails.txids) {
+						const txids = addressDetails.txids;
 						res.locals.txids = txids;
 
-						const rawTxResult = await (global.txindexAvailable
-							? coreApi.getRawTransactionsWithInputs(txids, 5)
-							: coreApi.getRawTransactionsByHeights(txids, blockHeightsByTxid)
-								.then(transactions => ({ transactions, txInputsByTransaction: {} }))
-						);
-						
+						const rawTxResult = await coreApi.getRawTransactionsWithInputs(txids, 5);
+
 						res.locals.transactions = rawTxResult.transactions;
 						res.locals.txInputsByTransaction = rawTxResult.txInputsByTransaction;
 
 						
 						// for coinbase txs, we need the block height in order to calculate subsidy to display
-						let coinbaseTxs = [];
-						for (let i = 0; i < rawTxResult.transactions.length; i++) {
-							let tx = rawTxResult.transactions[i];
-
-							for (let j = 0; j < tx.vin.length; j++) {
-								if (tx.vin[j].coinbase) {
-									// addressApi sometimes has blockHeightByTxid already available, otherwise we need to query for it
-									if (!blockHeightsByTxid[tx.txid]) {
-										coinbaseTxs.push(tx);
-									}
-								}
-							}
-						}
-
-
-						let coinbaseTxBlockHashes = [];
-						let blockHashesByTxid = {};
-						coinbaseTxs.forEach(function(tx) {
-							coinbaseTxBlockHashes.push(tx.blockhash);
-							blockHashesByTxid[tx.txid] = tx.blockhash;
+						const blockHeightsByTxid = {};
+						rawTxResult.transactions.forEach(tx => {
+							blockHeightsByTxid[tx.txid] = tx.height;
 						});
 
-						let blockHeightsPromises = [];
-						if (coinbaseTxs.length > 0) {
-							// we need to query some blockHeights by hash for some coinbase txs
-							blockHeightsPromises.push(utils.timePromise("address.getBlocksByHash", async () => {
-								const blocksByHashResult = await coreApi.getBlocksByHash(coinbaseTxBlockHashes);
-								for (let txid in blockHashesByTxid) {
-									if (blockHashesByTxid.hasOwnProperty(txid)) {
-										blockHeightsByTxid[txid] = blocksByHashResult[blockHashesByTxid[txid]].height;
-									}
-								}
-							}, perfResults));
-						}
-
-						await utils.awaitPromises(blockHeightsPromises);
 
 						let addrGainsByTx = {};
 						let addrLossesByTx = {};
@@ -1682,7 +1173,6 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 
 							for (let j = 0; j < tx.vin.length; j++) {
 								let txInput = txInputs[j];
-								let vinJ = tx.vin[j];
 
 								if (txInput != null) {
 									if (txInput && txInput.scriptPubKey) {
@@ -1743,69 +1233,94 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 	}
 }));
 
-router.get("/next-halving", asyncHandler(async (req, res, next) => {
+router.get("/block-rewards", asyncHandler(async (req, res, next) => {
 	try {
-		const { perfId, perfResults } = utils.perfLogNewItem({action:"next-halving"});
-		res.locals.perfId = perfId;
-
-		const getblockchaininfo = await utils.timePromise("homepage.getBlockchainInfo", async () => {
-			return await coreApi.getBlockchainInfo();
-		}, perfResults);
-
-		let promises = [];
+		const getblockchaininfo = await coreApi.getBlockchainInfo();
 
 		res.locals.getblockchaininfo = getblockchaininfo;
-		res.locals.difficultyPeriod = parseInt(Math.floor(getblockchaininfo.blocks / coinConfig.difficultyAdjustmentBlockCount));
+		res.locals.rewardReduction = utils.nextRewardReductionEstimates(getblockchaininfo.blocks);
 
-		let blockHeights = [];
-		if (getblockchaininfo.blocks) {
-			for (let i = 0; i < 1; i++) {
-				blockHeights.push(getblockchaininfo.blocks - i);
-			}
-		} else if (global.activeBlockchain == "regtest") {
-			// hack: default regtest node returns getblockchaininfo.blocks=0, despite
-			// having a genesis block; hack this to display the genesis block
-			blockHeights.push(0);
-		}
+	} catch (err) {
+		res.locals.pageErrors.push(utils.logError("013923hege3", err));
+	}
 
-		promises.push(utils.timePromise("homepage.getBlockHeaderByHeight", async () => {
-			let h = coinConfig.difficultyAdjustmentBlockCount * res.locals.difficultyPeriod;
-			res.locals.difficultyPeriodFirstBlockHeader = await coreApi.getBlockHeaderByHeight(h);
-		}, perfResults));
+	res.render("block-rewards");
 
-		promises.push(utils.timePromise("homepage.getBlocksByHeight", async () => {
-			const latestBlocks = await coreApi.getBlocksByHeight(blockHeights);
-			
-			res.locals.latestBlocks = latestBlocks;
-		}));
+	next();
+}));
 
-		await utils.awaitPromises(promises);
+router.get("/masternodes", asyncHandler(async (req, res, next) => {
+	try {
+		const [ masternodes, masternodeCount ] = await Promise.all([
+			coreApi.getMasternodes(),
+			coreApi.getMasternodeCount()
+		]);
 
+		const limit = config.site.browseBlocksPageSize;
+		const offset = Math.max(0, parseInt(req.query.offset) || 0);
 
-		let nextHalvingData = utils.nextHalvingEstimates(res.locals.difficultyPeriodFirstBlockHeader, res.locals.latestBlocks[0]);
-
-		res.locals.nextHalvingData = nextHalvingData;
-
-		await utils.timePromise("next-halving.render", async () => {
-			res.render("next-halving");
-		}, perfResults);
-
-		next();
-
-	} catch (e) {
-		res.locals.pageErrors.push(utils.logError("013923hege3", e));
-
-		await utils.timePromise("next-halving.render", async () => {
-			res.render("next-halving");
+		// the one that waits the longest for a payment comes first
+		const sortedMasternodes = [ ...masternodes ].sort((a, b) => {
+			return (b.status == "ENABLED") - (a.status == "ENABLED")
+				|| a.lastpaidblock - b.lastpaidblock
+				|| a.proTxHash.localeCompare(b.proTxHash);
 		});
 
-		next();
+		res.locals.masternodeCount = masternodeCount;
+		res.locals.masternodes = sortedMasternodes.slice(offset, offset + limit);
+		res.locals.limit = limit;
+		res.locals.offset = offset;
+		res.locals.paginationBaseUrl = "./masternodes";
+
+	} catch (err) {
+		res.locals.pageErrors.push(utils.logError("mn8s7df6asd", err));
 	}
+
+	res.render("masternodes");
+
+	next();
+}));
+
+router.get("/masternode/:proTxHash", asyncHandler(async (req, res, next) => {
+	const proTxHash = utils.asHash(req.params.proTxHash);
+
+	res.locals.proTxHash = proTxHash;
+
+	try {
+		res.locals.masternode = await coreApi.getMasternode(proTxHash);
+
+		if (!res.locals.masternode) {
+			// its collateral has been spent, or it never existed
+			res.locals.userMessageMarkdown = `There is no masternode with the registration transaction **${proTxHash}** now.`;
+		}
+	} catch (err) {
+		res.locals.pageErrors.push(utils.logError("mn3k4j5h6g", err));
+	}
+
+	res.render("masternode");
+
+	next();
+}));
+
+router.get("/governance", asyncHandler(async (req, res, next) => {
+	try {
+		const getblockchaininfo = await coreApi.getBlockchainInfo();
+
+		res.locals.blockHeight = getblockchaininfo.blocks;
+		res.locals.governance = await coreApi.getGovernanceSummary();
+
+	} catch (err) {
+		res.locals.pageErrors.push(utils.logError("gov2l3k4j5h", err));
+	}
+
+	res.render("governance");
+
+	next();
 }));
 
 router.get("/rpc-terminal", function(req, res, next) {
-	if (!config.demoSite && !req.authenticated) {
-		res.send("RPC Terminal / Browser require authentication. Set an authentication password via the 'BTCEXP_BASIC_AUTH_PASSWORD' environment variable (see .env-sample file for more info).");
+	if (!canOpenRpcPages(req)) {
+		res.status(403).send(rpcAuthRequiredMsg);
 		
 		next();
 
@@ -1818,15 +1333,15 @@ router.get("/rpc-terminal", function(req, res, next) {
 });
 
 router.post("/rpc-terminal", asyncHandler(async (req, res, next) => {
-	if (!config.demoSite && !req.authenticated) {
-		res.send("RPC Terminal / Browser require authentication. Set an authentication password via the 'BTCEXP_BASIC_AUTH_PASSWORD' environment variable (see .env-sample file for more info).");
+	if (!canOpenRpcPages(req)) {
+		res.status(403).send(rpcAuthRequiredMsg);
 
 		next();
 
 		return;
 	}
 
-	let params = req.body.cmd.trim().split(/\s+/);
+	let params = String(req.body.cmd || "").trim().split(/\s+/);
 	let cmd = params.shift();
 	let parsedParams = [];
 
@@ -1840,8 +1355,8 @@ router.post("/rpc-terminal", asyncHandler(async (req, res, next) => {
 		}
 	});
 
-	if (config.rpcBlacklist.includes(cmd.toLowerCase())) {
-		res.write("Sorry, that RPC command is blacklisted. If this is your server, you may allow this command by removing it from the 'rpcBlacklist' setting in config.js.", function() {
+	if (!isRpcAllowed(cmd, parsedParams)) {
+		res.write(rpcRefusedMessage(cmd), function() {
 			res.end();
 		});
 
@@ -1878,8 +1393,8 @@ router.post("/rpc-terminal", asyncHandler(async (req, res, next) => {
 }));
 
 router.get("/rpc-browser", asyncHandler(async (req, res, next) => {
-	if (!config.demoSite && !req.authenticated) {
-		res.send("RPC Terminal / Browser require authentication. Set an authentication password via the 'BTCEXP_BASIC_AUTH_PASSWORD' environment variable (see .env-sample file for more info).");
+	if (!canOpenRpcPages(req)) {
+		res.status(403).send(rpcAuthRequiredMsg);
 
 		next();
 
@@ -1894,7 +1409,7 @@ router.get("/rpc-browser", asyncHandler(async (req, res, next) => {
 		res.locals.gethelp = helpContent;
 
 
-		if (req.query.method) {
+		if (typeof req.query.method === "string") {
 			method = req.query.method;
 
 			if (!req.session.recentRpcCommands) {
@@ -1921,7 +1436,8 @@ router.get("/rpc-browser", asyncHandler(async (req, res, next) => {
 					debugLog("ARGS: " + JSON.stringify(req.query.args));
 
 					for (let i = 0; i < req.query.args.length; i++) {
-						let argProperties = argDetails[i].properties;
+						// the help of commands with subcommands doesn't tell the arguments of those
+						let argProperties = (argDetails[i] ? argDetails[i].properties : [ "string" ]);
 						debugLog(`ARG_PROPS[${i}]: ` + JSON.stringify(argProperties));
 
 						for (let j = 0; j < argProperties.length; j++) {
@@ -1987,8 +1503,8 @@ router.get("/rpc-browser", asyncHandler(async (req, res, next) => {
 
 				res.locals.argValues = argValues;
 
-				if (config.rpcBlacklist.includes(req.query.method.toLowerCase())) {
-					res.locals.methodResult = "Sorry, that RPC command is blacklisted. If this is your server, you may allow this command by removing it from the 'rpcBlacklist' setting in config.js.";
+				if (!isRpcAllowed(req.query.method, argValues)) {
+					res.locals.methodResult = rpcRefusedMessage(req.query.method);
 
 					res.render("rpc-browser");
 
@@ -2062,36 +1578,6 @@ router.get("/rpc-browser", asyncHandler(async (req, res, next) => {
 
 	next();
 }));
-
-router.get("/terminal", function(req, res, next) {
-	res.render("terminal");
-
-	next();
-});
-
-router.post("/terminal", function(req, res, next) {
-	let params = req.body.cmd.trim().split(/\s+/);
-	let cmd = params.shift();
-	let paramsStr = req.body.cmd.trim().substring(cmd.length).trim();
-
-	if (cmd == "parsescript") {
-		const nbs = require('node-bitcoin-script');
-		let parsedScript = nbs.parseRawScript(paramsStr, "hex");
-
-		res.write(JSON.stringify({"parsed":parsedScript}, null, 4), function() {
-			res.end();
-		});
-
-		next();
-
-	} else {
-		res.write(JSON.stringify({"Error":"Unknown command"}, null, 4), function() {
-			res.end();
-		});
-
-		next();
-	}
-});
 
 router.get("/mempool-transactions", asyncHandler(async (req, res, next) => {
 	try {
@@ -2176,8 +1662,10 @@ router.get("/tx-stats", asyncHandler(async (req, res, next) => {
 	let tipHeight = res.locals.getblockchaininfo.blocks;
 
 	// only re-calculate tx-stats every X blocks since it's data heavy
-	let heightInterval = 6;
+	let heightInterval = coinConfig.blocksPerDay / 24;
 	let height = heightInterval * Math.floor(tipHeight / heightInterval);
+
+	const heightDaysAgo = (days) => Math.max(0, height - days * coinConfig.blocksPerDay);
 
 	promises.push(utils.timePromise("tx-stats.getTxStats-all", async () => {
 		const statsAll = await coreApi.getTxStats(250, 0, height);
@@ -2186,25 +1674,25 @@ router.get("/tx-stats", asyncHandler(async (req, res, next) => {
 	}, perfResults));
 
 	promises.push(utils.timePromise("tx-stats.getTxStats-day", async () => {
-		const statsDay = await coreApi.getTxStats(144, height - 144, height);
+		const statsDay = await coreApi.getTxStats(144, heightDaysAgo(1), height);
 		
 		res.locals.txStatsDay = statsDay;
 	}, perfResults));
 
 	promises.push(utils.timePromise("tx-stats.getTxStats-week", async () => {
-		const statsWeek = await coreApi.getTxStats(200, height - 144 * 7, height);
+		const statsWeek = await coreApi.getTxStats(200, heightDaysAgo(7), height);
 
 		res.locals.txStatsWeek = statsWeek;
 	}, perfResults));
 
 	promises.push(utils.timePromise("tx-stats.getTxStats-month", async () => {
-		const statsMonth = await coreApi.getTxStats(250, height - 144 * 30, height);
+		const statsMonth = await coreApi.getTxStats(250, heightDaysAgo(30), height);
 
 		res.locals.txStatsMonth = statsMonth;
 	}, perfResults));
 
 	promises.push(utils.timePromise("tx-stats.getTxStats-year", async () => {
-		const statsYear = await coreApi.getTxStats(250, height - 144 * 365, height);
+		const statsYear = await coreApi.getTxStats(250, heightDaysAgo(365), height);
 
 		res.locals.txStatsYear = statsYear;
 	}, perfResults));
@@ -2258,219 +1746,6 @@ router.get("/changelog", function(req, res, next) {
 	res.render("changelog");
 
 	next();
-});
-
-router.get("/fun", function(req, res, next) {
-	let viewType = "new-first";
-	if (req.query.viewType) {
-		viewType = req.query.viewType;
-	}
-
-	let listNewFirst = coins[config.coin].historicalData;
-	
-	listNewFirst.sort(function(a, b) {
-		if (a.date > b.date) {
-			return -1;
-
-		} else if (a.date < b.date) {
-			return 1;
-
-		} else {
-			let x = a.type.localeCompare(b.type);
-
-			if (x == 0) {
-				if (a.type == "blockheight") {
-					return b.blockHeight - a.blockHeight;
-
-				} else {
-					return x;
-				}
-			}
-
-			return x;
-		}
-	});
-
-	let listOldFirst = [...listNewFirst];
-	listOldFirst.reverse();
-
-	let listByYear = {};
-	let itemYears = [];
-
-	listNewFirst.forEach(item => {
-		let itemYear = item.date.substring(0, 4);
-
-		if (!itemYears.includes(itemYear)) {
-			itemYears.push(itemYear);
-			listByYear[itemYear] = [];
-		}
-
-		listByYear[itemYear].push(item);
-	});
-
-	let listByMonth = {};
-	let itemMonths = [];
-
-	listNewFirst.forEach(item => {
-		let itemMonth = item.date.substring(5, 7);
-
-		if (!itemMonths.includes(itemMonth)) {
-			itemMonths.push(itemMonth);
-			listByMonth[itemMonth] = [];
-		}
-
-		listByMonth[itemMonth].push(item);
-	});
-
-	itemMonths.sort();
-
-	res.locals.viewType = viewType;
-	res.locals.listNewFirst = listNewFirst;
-	res.locals.listOldFirst = listOldFirst;
-	res.locals.listByYear = listByYear;
-	res.locals.itemYears = itemYears;
-	res.locals.listByMonth = listByMonth;
-	res.locals.itemMonths = itemMonths;
-	
-	res.render("fun");
-
-	next();
-});
-
-router.get("/quotes", function(req, res, next) {
-	let viewType = "new-first";
-	if (req.query.viewType) {
-		viewType = req.query.viewType;
-	}
-
-	let listNewFirst = btcQuotes.items;
-	for (let i = 0; i < listNewFirst.length; i++) {
-		listNewFirst[i].quoteIndex = i;
-	}
-	listNewFirst = listNewFirst.filter(x => { return !x.duplicateIndex; });
-	
-	listNewFirst.sort(function(a, b) {
-		let dateCompare = b.date.localeCompare(a.date);
-
-		if (dateCompare != 0) {
-			return dateCompare;
-		}
-
-		let speakerCompare = a.speaker.localeCompare(b.speaker);
-
-		if (speakerCompare != 0) {
-			return speakerCompare;
-		}
-
-		return a.text.localeCompare(b.text);
-	});
-
-	let listOldFirst = [...listNewFirst];
-	listOldFirst.reverse();
-
-	let listByYear = {};
-	let itemYears = [];
-
-	listNewFirst.forEach(item => {
-		let itemYear = item.date.substring(0, 4);
-
-		if (!itemYears.includes(itemYear)) {
-			itemYears.push(itemYear);
-			listByYear[itemYear] = [];
-		}
-
-		listByYear[itemYear].push(item);
-	});
-
-	let listByMonth = {};
-	let itemMonths = [];
-
-	listNewFirst.forEach(item => {
-		let itemMonth = item.date.substring(5, 7);
-
-		if (!itemMonths.includes(itemMonth)) {
-			itemMonths.push(itemMonth);
-			listByMonth[itemMonth] = [];
-		}
-
-		listByMonth[itemMonth].push(item);
-	});
-
-	itemMonths.sort();
-
-	res.locals.viewType = viewType;
-	res.locals.listNewFirst = listNewFirst;
-	res.locals.listOldFirst = listOldFirst;
-	res.locals.listByYear = listByYear;
-	res.locals.itemYears = itemYears;
-	res.locals.listByMonth = listByMonth;
-	res.locals.itemMonths = itemMonths;
-
-	res.render("quotes");
-
-	next();
-});
-
-router.get("/holidays", function(req, res, next) {
-	res.locals.btcHolidays = global.btcHolidays;
-
-	res.render("holidays");
-
-	next();
-});
-
-router.get("/quote/:quoteIndex", function(req, res, next) {
-	res.locals.quoteIndex = parseInt(req.params.quoteIndex);
-	res.locals.btcQuotes = btcQuotes.items;
-
-	if (btcQuotes.items[res.locals.quoteIndex].duplicateIndex) {
-		let duplicateIndex = btcQuotes.items[res.locals.quoteIndex].duplicateIndex;
-
-		res.redirect(`${config.baseUrl}quote/${duplicateIndex}`);
-
-		return;
-	}
-
-	res.render("quote");
-
-	next();
-});
-
-router.get("/bitcoin-whitepaper", function(req, res, next) {
-	res.render("bitcoin-whitepaper");
-
-	next();
-});
-
-router.get("/bitcoin.pdf", function(req, res, next) {
-	// ref: https://bitcoin.stackexchange.com/questions/35959/how-is-the-whitepaper-decoded-from-the-blockchain-tx-with-1000x-m-of-n-multisi
-	const whitepaperTxid = "54e48e5f5c656b26c3bca14a8c95aa583d07ebe84dde3b7dd4a78f4e4186e713";
-
-	// get all outputs except the last 2 using `gettxout`
-	Promise.all([...Array(946).keys()].map(vout => coreApi.getTxOut(whitepaperTxid, vout)))
-	.then(function (vouts) {
-		// concatenate all multisig pubkeys
-		let pdfData = vouts.map((out, n) => {
-			let parts = out.scriptPubKey.asm.split(" ")
-			// the last output is a 1-of-1
-			return n == 945 ? parts[1] : parts.slice(1,4).join('')
-		}).join('')
-
-		// strip size and checksum from start and null bytes at the end
-		pdfData = pdfData.slice(16).slice(0, -16);
-
-		const hexArray = utils.arrayFromHexString(pdfData);
-		res.contentType("application/pdf");
-		res.send(Buffer.alloc(hexArray.length, hexArray, "hex"));
-	}).catch(function(err) {
-		res.locals.userMessageMarkdown = `Failed to load transaction outputs: txid=**${whitepaperTxid}**`;
-
-		res.locals.pageErrors.push(utils.logError("432907twhgeyedg", err));
-
-		res.render("transaction");
-
-		next();
-	});
 });
 
 module.exports = router;

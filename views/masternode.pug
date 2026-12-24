@@ -1,0 +1,91 @@
+extends layout
+
+block headContent
+	title Masternode #{proTxHash}
+
+block content
+	+pageTitle("Masternode", proTxHash, true)
+
+	if (masternode)
+		- var state = masternode.state;
+		- var isBanned = state.PoSeBanHeight > 0;
+
+		+pageTabs(["Details", "JSON"])
+
+		.tab-content
+			+pageTab("Details", true)
+				+contentSection("Summary")
+					+summaryRow(4 + (isBanned ? 1 : 0))
+						+summaryItem("Status")
+							if (isBanned)
+								span.text-danger #{state.revocationReason > 0 ? "revoked" : "banned"}
+							else
+								span.text-success enabled
+
+						if (isBanned)
+							+summaryItem("Banned Since", "Banned masternodes receive no payments and can't take part in quorums.")
+								a(href=`./block-height/${state.PoSeBanHeight}`) #{state.PoSeBanHeight.toLocaleString()}
+
+						+summaryItem("Service", "The network address where other nodes can reach this masternode.")
+							| #{state.service}
+
+						+summaryItem("Last Paid", "The last block that paid this masternode.")
+							if (state.lastPaidHeight > 0)
+								a(href=`./block-height/${state.lastPaidHeight}`) #{state.lastPaidHeight.toLocaleString()}
+							else
+								span.text-muted never
+
+						+summaryItem("PoSe Penalty", "Proof-of-Service penalty points. Masternodes that miss their work in quorums collect points, and too many of them lead to a ban.")
+							| #{state.PoSePenalty.toLocaleString()}
+
+				+contentSection("Registration")
+					.table-responsive
+						table.table.table-borderless.table-striped.mb-0
+							tbody
+								tr
+									td.text-card-highlight.fw-light Registration transaction
+									td.word-wrap.text-break
+										a(href=`./tx/${masternode.proTxHash}`) #{masternode.proTxHash}
+
+								tr
+									td.text-card-highlight.fw-light Registered in block
+									td
+										a(href=`./block-height/${state.registeredHeight}`) #{state.registeredHeight.toLocaleString()}
+
+								if (state.PoSeRevivedHeight > 0)
+									tr
+										td.text-card-highlight.fw-light Revived in block
+										td
+											a(href=`./block-height/${state.PoSeRevivedHeight}`) #{state.PoSeRevivedHeight.toLocaleString()}
+
+								tr
+									td.text-card-highlight.fw-light Collateral
+									td.word-wrap.text-break
+										a(href=`./tx/${masternode.collateralHash}#output-${masternode.collateralIndex}`) #{masternode.collateralHash}
+											span.text-muted  ##{masternode.collateralIndex}
+
+								if (masternode.collateralAddress)
+									tr
+										td.text-card-highlight.fw-light Collateral address
+										td.word-wrap.text-break
+											a(href=`./address/${masternode.collateralAddress}`) #{masternode.collateralAddress}
+
+								each label, key in {payoutAddress: "Payout address", ownerAddress: "Owner address", votingAddress: "Voting address", operatorPayoutAddress: "Operator payout address"}
+									if (state[key])
+										tr
+											td.text-card-highlight.fw-light #{label}
+											td.word-wrap.text-break
+												a(href=`./address/${state[key]}`) #{state[key]}
+
+								tr
+									td.text-card-highlight.fw-light Operator public key
+									td.word-wrap.text-break #{state.pubKeyOperator}
+
+								tr
+									td.text-card-highlight.fw-light Operator reward
+									td #{masternode.operatorReward}%
+
+			+pageTab("JSON")
+				+contentSection("protx info")
+					pre
+						code.json #{JSON.stringify(masternode, null, 4)}

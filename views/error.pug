@@ -14,29 +14,15 @@ block content
 
 	if (errorType == "noRpcConnection")
 		+warningAlert
-			.mb-2 This explorer currently is failing to connect to your Bitcoin Core node.
-			.mb-2 Check your connection details (host & port for Bitcoin Core), as well as your authentication details (username, password, etc).
-			.mb-0 All of these parameters need to be specified in a ".env" file or via commandline parameters. See the <a href="https://github.com/janoside/btc-rpc-explorer">project homepage</a> to review how to configure this explorer.
+			.mb-2 This explorer currently fails to connect to your GoByte Core node.
+			.mb-2 Check your connection details (host & port for GoByte Core), as well as your authentication details (username, password, etc).
+			.mb-0 All of these parameters need to be specified in a ".env" file or via commandline parameters. See the <a href="https://github.com/d0wn3d/gbx-rpc-explorer">project homepage</a> to review how to configure this explorer.
 
-	else
+	else if (message)
 		+contentSection("Message")
-			if (message)
-				pre.text-tiny(style="white-space: pre;") #{message}
-			else if (error.message)
-				| #{error.message}
-			else
-				span.text-muted (unavailable)
+			pre.text-tiny(style="white-space: pre-wrap;") #{message}
 
-		if (error.status)
-			+contentSection("Status")
-				| #{error.status}
-
-		+contentSection("Stack")
-			if (error.stack)
+		//- only the development error handler passes these on
+		if (error && error.stack)
+			+contentSection("Stack")
 				pre.text-tiny(style="white-space: pre;") #{error.stack}
-
-			else
-				span.text-muted (unavailable)
-
-		+contentSection("Error Object")
-			pre #{JSON.stringify(error, null, 4)}

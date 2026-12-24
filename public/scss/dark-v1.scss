@@ -1,4 +1,4 @@
-$body-bg: #051c3e;
+$body-bg: #0c2540;
 $body-color: #f7fafa;
 
 $main-bg: darken($body-bg, 6%);
@@ -12,9 +12,9 @@ $dark: #22272b;
 );*/
 
 
-$blue: #0d6efd;
-$link-color: $blue;
-$card-highlight-color: #406fb4;
+$blue: #1d66af;
+$link-color: #6aa9e6;
+$card-highlight-color: #6194c7;
 
 $bg-nav-link-hover: lighten($body-bg, 5%);
 
@@ -25,7 +25,7 @@ $border-color: lighten($body-bg, 4%);
 
 $card-border-color: $border-color;
 
-$link-hover-color:			#408cff;
+$link-hover-color:			#97c5f0;
 
 
 $table-striped-bg: lighten($body-bg, 4%);
@@ -148,7 +148,7 @@ $nav-tabs-border-color: $body-color;
 	background-color: $main-bg !important;
 }
 
-$header-footer-bg: #112138;
+$header-footer-bg: #262a42;
 
 .bg-header-footer {
 	background-color: $header-footer-bg !important;

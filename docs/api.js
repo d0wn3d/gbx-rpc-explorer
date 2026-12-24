@@ -1,5 +1,5 @@
 module.exports = {
-	"version": "2.0.0",
+	"version": "3.0.0",
 	"baseUrl": "/api",
 
 	"routes":[
@@ -8,28 +8,28 @@ module.exports = {
 			"category":"blocks",
 			"url":"/block/$HASH",
 			"desc":"Returns the details of the block with the given hash.",
-			"testUrl":"/block/0000000000000000001c8018d9cb3b742ef25114f27563e3fc4a1902167f9893"
+			"testUrl":"/block/$TIP_HASH"
 		},
 
 		{
 			"category":"blocks",
 			"url":"/block/$HEIGHT",
 			"desc":"Returns the details of the block at the given height.",
-			"testUrl":"/block/123456"
+			"testUrl":"/block/$TIP_HEIGHT"
 		},
 		
 		{
 			"category":"blocks",
 			"url":"/block/header/$HASH",
 			"desc":"Returns the details of the block header with the given hash.",
-			"testUrl":"/block/header/0000000000000000001c8018d9cb3b742ef25114f27563e3fc4a1902167f9893"
+			"testUrl":"/block/header/$TIP_HASH"
 		},
 
 		{
 			"category":"blocks",
 			"url":"/block/header/$HEIGHT",
 			"desc":"Returns the details of the block header at the given height.",
-			"testUrl":"/block/header/123456"
+			"testUrl":"/block/header/$TIP_HEIGHT"
 		},
 
 		{
@@ -46,7 +46,7 @@ module.exports = {
 			"category":"transactions",
 			"url":"/tx/$TXID",
 			"desc":"Returns the details of the transaction with the given txid.",
-			"testUrl": "/tx/f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16"
+			"testUrl": "/tx/$TXID"
 		},
 		{
 			"category":"transactions",
@@ -63,7 +63,7 @@ module.exports = {
 		{
 			"category":"blockchain",
 			"url":"/blockchain/coins",
-			"desc":"Returns the current supply of Bitcoin. An estimate using a checkpoint can be returned in 2 cases: on 'slow' devices, and before the UTXO Set snapshot is loaded."
+			"desc":"Returns the current supply of GoByte. On 'slow' devices, and before the UTXO Set snapshot is loaded, it is calculated from the reward schedule and doesn't know about unclaimed budget and lost rewards."
 		},
 		{
 			"category":"blockchain",
@@ -72,8 +72,35 @@ module.exports = {
 		},
 		{
 			"category":"blockchain",
-			"url":"/blockchain/next-halving",
-			"desc":"Returns details about the next, upcoming halving."
+			"url":"/blockchain/next-reward-reduction",
+			"desc":"Returns details about the next reduction of the block reward."
+		},
+
+
+
+
+
+		// masternodes and governance
+		{
+			"category":"masternodes",
+			"url":"/masternodes",
+			"desc":"Returns all registered masternodes, with their status and last payment."
+		},
+		{
+			"category":"masternodes",
+			"url":"/masternodes/count",
+			"desc":"Returns the number of registered and of enabled masternodes."
+		},
+		{
+			"category":"masternodes",
+			"url":"/masternode/$PROTXHASH",
+			"desc":"Returns the details of the masternode with the given registration transaction.",
+			"testUrl":"/masternode/$PROTXHASH"
+		},
+		{
+			"category":"masternodes",
+			"url":"/governance",
+			"desc":"Returns the budget proposals with their votes, and details about the next superblock."
 		},
 
 
@@ -84,13 +111,13 @@ module.exports = {
 		{
 			"category":"addresses",
 			"url":"/address/$ADDRESS",
-			"desc":"Returns a summary of data pertaining to the given address. The output of this call will depend heavily on the configured 'Address API' (see .env-sample file). If an Address API is configured, transactions related to the given address will be returned (the below optional parameters apply to those transactions).",
+			"desc":"Returns a summary of data pertaining to the given address. The balance and the transactions are only available when the node runs with addressindex=1. The optional parameters apply to the list of transactions.",
 			"optionalParams": {
 				"limit":"Number of transactions to return",
 				"offset":"Offset into transactions",
 				"sort":"Sorting direction for transactions ('desc'=new first, 'asc'=old first)"
 			},
-			"testUrl":"/address/34rng4QwB5pHUbGDJw1JxjLwgEU8TQuEqv"
+			"testUrl":"/address/$ADDRESS"
 		},
 
 
@@ -101,33 +128,33 @@ module.exports = {
 		{
 			"category":"xpubs",
 			"url":"/xyzpub/$XPUB",
-			"desc":"Returns details for the specified extended public key, including related keys and addresses.",
+			"desc":"Returns details for the specified extended public key, including addresses.",
 			"optionalParams": {
 				"limit":"The number of addresses to return",
 				"offset":"Offset into the list of addresses"
 			},
-			"testUrl": "/util/xyzpub/xpub6EuV33a2DXxAhoJTRTnr8qnysu81AA4YHpLY6o8NiGkEJ8KADJ35T64eJsStWsmRf1xXkEANVjXFXnaUKbRtFwuSPCLfDdZwYNZToh4LBCd"
+			"testUrl": "/xyzpub/$XPUB"
 		},
 		{
 			"category":"xpubs",
 			"url":"/xyzpub/addresses/$XPUB",
-			"desc":"Returns a list of addresses derived from the given [xyz]pub.",
+			"desc":"Returns a list of addresses derived from the given xpub.",
 			"optionalParams": {
 				"receiveOrChange":"0 for 'receive' addresses (default); 1 for 'change' addresses",
 				"limit":"Number of addresses to return",
 				"offset":"Offset into addresses"
 			},
-			"testUrl":"/xyzpub/addresses/xpub6EuV33a2DXxAhoJTRTnr8qnysu81AA4YHpLY6o8NiGkEJ8KADJ35T64eJsStWsmRf1xXkEANVjXFXnaUKbRtFwuSPCLfDdZwYNZToh4LBCd"
+			"testUrl":"/xyzpub/addresses/$XPUB"
 		},
 		{
 			"category":"xpubs",
 			"url":"/xyzpub/txids/$XPUB",
-			"desc":"Returns a list of transaction IDs associated with the given [xyz]pub.",
+			"desc":"Returns a list of transaction IDs associated with the given xpub.",
 			"optionalParams": {
 				"gapLimit":"Limit of empty addresses to end searching for transactions (default: 20)",
-				"addressLimit":"Forced limit on the number of addresses to search through (both 'receive' and 'change' addresses up to this number will be searched)"
+				"limit":"Forced limit on the number of addresses to search through (both 'receive' and 'change' addresses up to this number will be searched)"
 			},
-			"testUrl":"/xyzpub/txids/xpub6EuV33a2DXxAhoJTRTnr8qnysu81AA4YHpLY6o8NiGkEJ8KADJ35T64eJsStWsmRf1xXkEANVjXFXnaUKbRtFwuSPCLfDdZwYNZToh4LBCd"
+			"testUrl":"/xyzpub/txids/$XPUB"
 		},
 
 
@@ -138,11 +165,6 @@ module.exports = {
 			"category":"mining",
 			"url":"/mining/hashrate",
 			"desc":"Returns the network hash rate, estimated over the last 1, 7, 30, 90, and 365 days."
-		},
-		{
-			"category":"mining",
-			"url":"/mining/diff-adj-estimate",
-			"desc":"Returns the current estimate for the next difficulty adjustment as a percentage."
 		},
 		{
 			"category":"mining",
@@ -158,12 +180,12 @@ module.exports = {
 			"category":"mining",
 			"url":"/mining/next-block/includes/$TXID",
 			"desc":"Returns whether the specified transaction ID is included in the estimated next block to be mined (produced via getblocktemplate).",
-			"testUrl":"/mining/next-block/includes/yourTxId"
+			"testUrl":"/mining/next-block/includes/$TXID"
 		},
 		{
 			"category":"mining",
 			"url":"/mining/miner-summary",
-			"desc":"Returns whether the specified transaction ID is included in the estimated next block to be mined (produced via getblocktemplate).",
+			"desc":"Returns how many blocks each miner found in the given range, with fees and subsidies.",
 			"optionalParams": {
 				"since":"Use the form 'Nd' to specify the number of day to look back (e.g. 'since=7d' will analyze the last 7 days)",
 				"startHeight+endHeight":"Use these 2 parameters to specify a custom start/end height (e.g. 'startHeight=0&endHeight=24' to analyze the first 25 blocks)"
@@ -179,18 +201,18 @@ module.exports = {
 		{
 			"category":"mempool",
 			"url":"/mempool/count",
-			"desc":"Returns the number of transactions in Bitcoin Core's mempool."
+			"desc":"Returns the number of transactions in GoByte Core's mempool."
 		},
 		{
 			"category":"mempool",
 			"url":"/mempool/summary",
-			"desc":"Returns a summary of Bitcoin Core's mempool (full output from 'getmempoolinfo')",
-			"example": {"loaded":true,"size":225,"bytes":76209,"usage":410496,"total_fee":0.01763495,"maxmempool":15000000,"mempoolminfee":0.00001,"minrelaytxfee":0.00001,"unbroadcastcount":0}
+			"desc":"Returns a summary of GoByte Core's mempool (full output from 'getmempoolinfo')",
+			"example": {"loaded":true,"size":225,"bytes":76209,"usage":410496,"maxmempool":300000000,"mempoolminfee":0.00001,"minrelaytxfee":0.00001,"instantsendlocks":225}
 		},
 		{
 			"category":"mempool",
 			"url":"/mempool/fees",
-			"desc":"Returns recommended fee rates in sats/vB for next block, ~30 min, 1 hr, and 1 day.",
+			"desc":"Returns recommended fee rates in satoshis per byte for next block, ~30 min, 1 hr, and 1 day.",
 			"example": {"nextBlock":17,"30min":9,"60min":9,"1day":9}
 		},
 
@@ -200,7 +222,7 @@ module.exports = {
 		{
 			"category":"price",
 			"url":"/price",
-			"desc":"Returns the price of 1 BTC, in USD, EUR, GBP, and XAU",
+			"desc":"Returns the price of 1 GBX, in USD, EUR and GBP",
 			"optionalParams": {
 				"format":"Set to 'true' to include thousands-separator formatting in results"
 			}
@@ -208,53 +230,7 @@ module.exports = {
 		{
 			"category":"price",
 			"url":"/price/marketcap",
-			"desc":"Returns the market cap of Bitcoin, in USD, EUR, GBP, XAU",
-		},
-		{
-			"category":"price",
-			"url":"/price/sats",
-			"desc":"Returns the price of 1 unit of [USD, EUR, GBP, XAU] (e.g. 1 \"usd\") in satoshis (aka \"Moscow Time\")",
-		},
-
-
-
-
-		// fun
-		{
-			"category":"fun",
-			"url":"/quotes/all",
-			"desc":"Returns the full curated list of Bitcoin quotes.",
-		},
-		{
-			"category":"fun",
-			"url":"/quotes/$INDEX",
-			"desc":"Returns the Bitcoin quote with the given index from the curated list.",
-			"testUrl": "/quotes/0"
-		},
-		{
-			"category":"fun",
-			"url":"/quotes/random",
-			"desc":"Returns a random Bitcoin quote from the curated list."
-		},
-		{
-			"category":"fun",
-			"url":"/holidays/all",
-			"desc":"Returns the full curated list of Bitcoin Holidays."
-		},
-		{
-			"category":"fun",
-			"url":"/holidays/today",
-			"desc":"Returns the Bitcoin Holidays celebrated 'today' (i.e. at the time the API call is made).",
-			"optionalParams": {
-				"tzOffset":"The number of hours to offset from UTC for the caller's local timezone, e.g. \"-5\" for EST"
-			},
-			"testUrl": "/holidays/today?tzOffset=-5"
-		},
-		{
-			"category":"fun",
-			"url":"/holidays/$DAY",
-			"desc":"Returns the Bitcoin Holidays celebrated on the specified day, using one of the following formats: yyyy-MM-DD, MM-DD.",
-			"testUrl": "/holidays/01-03"
+			"desc":"Returns the market cap of GoByte, in USD, EUR and GBP",
 		},
 
 

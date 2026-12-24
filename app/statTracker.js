@@ -1,6 +1,3 @@
-const debug = require("debug");
-const debugLog = debug("statTracker");
-
 
 let performanceStats = {};
 const trackPerformance = (name, time) => {

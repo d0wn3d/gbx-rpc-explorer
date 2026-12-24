@@ -92,6 +92,15 @@ $dropdown-min-width: 11rem;
 
 
 
+// rows have negative margins that are wider than the page's padding on phones
+.overflow-x-clip {
+	overflow-x: clip;
+}
+
+.dataTables_wrapper {
+	overflow-x: auto;
+}
+
 .table > :not(:first-child) {
 	border-top: 0px;
 }

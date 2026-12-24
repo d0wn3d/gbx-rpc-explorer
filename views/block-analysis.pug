@@ -20,15 +20,11 @@ block content
 	else
 
 		+contentSection("Summary")
-			+summaryRow(3 + (result.getblock.weight ? 1 : (result.getblock.size ? 1 : 0)))
+			+summaryRow(3 + (result.getblock.size ? 1 : 0))
 				+summaryItem("Date")
 					+timestamp(result.getblock.time, {agoOptions:{oneElement:true}})
 
-				if (result.getblock.weight)
-					+summaryItem("Weight", null, "wu", "Weight Units")
-						| #{result.getblock.weight.toLocaleString()}
-
-				else if (result.getblock.size)
+				if (result.getblock.size)
 					+summaryItem("Size", null, "B", "Bytes")
 						| #{result.getblock.size.toLocaleString()}
 
@@ -75,7 +71,7 @@ block content
 									th.text-card-highlight.text-uppercase.fw-light Transaction
 									th.text-end.text-card-highlight.fw-light
 										span.text-uppercase Size
-										small.ms-2 (vB)
+										small.ms-2 (B)
 
 							tbody(id="tbody-top-size-tx")
 								tr.row-prototype(style="display: none;")
@@ -92,8 +88,8 @@ block content
 								tr
 									th.text-card-highlight.text-uppercase.fw-light Transaction
 									th.text-end.text-card-highlight.fw-light
-										span.text-uppercase BTC Days Destroyed
-										small.border-bottom.ms-2(title="Bitcoin Days", data-bs-toggle="tooltip") (bd)
+										span.text-uppercase #{coinConfig.ticker} Days Destroyed
+										small.border-bottom.ms-2(title=`${coinConfig.name} Days`, data-bs-toggle="tooltip") (gd)
 
 							tbody(id="tbody-top-daysdestroyed-tx")
 								tr.row-prototype(style="display: none;")
@@ -130,7 +126,7 @@ block content
 										th.text-card-highlight.text-uppercase.fw-light Transaction
 										th.text-end.text-card-highlight.fw-light
 											span.text-uppercase Fee Rate
-											small.ms-2 (sat/vB)
+											small.ms-2 (sat/B)
 
 								tbody(id="tbody-top-fee-rate-tx")
 									tr.row-prototype(style="display: none;")
@@ -248,7 +244,6 @@ block endOfBody
 		var blockHeight = !{result.getblock.height};
 		var blockHash = "!{result.getblock.hash}";
 		var satsMultiplier = !{coinConfig.baseCurrencyUnit.multiplier};
-		var vByteSizes = false;
 		
 		$(document).ready(function() {
 			if (!prunedBlock) {
@@ -653,10 +648,6 @@ block endOfBody
 					analysis.outputTypeCounts[outputType]++;
 				}
 
-				if (txSummary.vsize) {
-					vByteSizes = true;
-				}
-
 				analysis.txValues.push({txid:txSummary.txid, value:new Decimal(txSummary.totalOutput)});
 				analysis.txValueGraphData.push({x:i, y:new Decimal(txSummary.totalOutput).toNumber()});
 
@@ -666,12 +657,12 @@ block endOfBody
 				analysis.txFees.push({txid:txSummary.txid, value:new Decimal(txSummary.totalFee)});
 				analysis.txFeeGraphData.push({x:i, y:new Decimal(txSummary.totalFee).toNumber()});
 
-				var feeRate = new Decimal(txSummary.totalFee).times(satsMultiplier).dividedBy(txSummary.vsize ? txSummary.vsize : txSummary.size);
+				var feeRate = new Decimal(txSummary.totalFee).times(satsMultiplier).dividedBy(txSummary.size);
 				analysis.txFeeRates.push({txid:txSummary.txid, value:feeRate});
 				analysis.txFeeRateGraphData.push({x:i, y:parseInt(feeRate.toNumber())});
 
-				analysis.txSizes.push({txid:txSummary.txid, value:new Decimal(txSummary.vsize ? txSummary.vsize : txSummary.size)});
-				analysis.txSizeGraphData.push({x:i, y:(txSummary.vsize ? txSummary.vsize : txSummary.size)});
+				analysis.txSizes.push({txid:txSummary.txid, value:new Decimal(txSummary.size)});
+				analysis.txSizeGraphData.push({x:i, y:(txSummary.size)});
 
 				analysis.txInputCountGraphData.push({x:i, y:txSummary.vin.length});
 				analysis.txOutputCountGraphData.push({x:i, y:txSummary.vout.length});
@@ -765,8 +756,8 @@ block endOfBody
 
 				var valueSats = new Decimal(txSummary.totalOutput).times(satsMultiplier);
 				var feeSats = new Decimal(txSummary.totalFee).times(satsMultiplier);
-				var feeRate = new Decimal(txSummary.totalFee).times(satsMultiplier).dividedBy(txSummary.vsize ? txSummary.vsize : txSummary.size);
-				var size = new Decimal(txSummary.vsize ? txSummary.vsize : txSummary.size);
+				var feeRate = new Decimal(txSummary.totalFee).times(satsMultiplier).dividedBy(txSummary.size);
+				var size = new Decimal(txSummary.size);
 
 				var valueBucket = parseInt(distributionBucketCount * valueSats / topValueSats);
 				if (valueBucket >= distributionBucketCount) {

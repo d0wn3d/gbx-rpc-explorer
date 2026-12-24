@@ -1,40 +1,52 @@
 "use strict";
 
-const debug = require("debug");
-const debugLog = debug("btcexp:router");
-
 const express = require('express');
 const router = express.Router();
-const util = require('util');
-const moment = require('moment');
-const qrcode = require('qrcode');
-const bitcoinjs = require('bitcoinjs-lib');
-const sha256 = require("crypto-js/sha256");
-const hexEnc = require("crypto-js/enc-hex");
-const { bech32, bech32m } = require("bech32");
 const Decimal = require("decimal.js");
 const asyncHandler = require("express-async-handler");
 const markdown = require("markdown-it")();
 
-const coins = require("./../app/coins.js");
 const config = require("./../app/config.js");
 const utils = require('./../app/utils.js');
 const coreApi = require("./../app/api/coreApi.js");
 const addressApi = require("./../app/api/addressApi.js");
 const xyzpubApi = require("./../app/api/xyzpubApi.js");
-const rpcApi = require("./../app/api/rpcApi.js");
 const apiDocs = require("./../docs/api.js");
-const btcQuotes = require("./../app/coins/btcQuotes.js");
 
 
 
 
-router.get("/docs", function(req, res, next) {
+// The examples in the API docs should work on every network, so they are taken from the node's own chain.
+async function getDocsExamples() {
+	const { blocks: tipHeight } = await coreApi.getBlockchainInfo();
+	const tipBlock = await coreApi.getBlockByHeight(tipHeight);
+	const coinbaseTx = await coreApi.getRawTransaction(tipBlock.tx[0], tipBlock.hash);
+	const masternodes = await coreApi.getMasternodes();
+
+	return {
+		$TIP_HEIGHT: tipHeight,
+		$TIP_HASH: tipBlock.hash,
+		$TXID: coinbaseTx.txid,
+		$ADDRESS: coinbaseTx.vout.flatMap(utils.getVoutAddresses)[0],
+		$PROTXHASH: (masternodes.length > 0 ? masternodes[0].proTxHash : null),
+		$XPUB: coinConfig.exampleXpubByNetwork[global.activeBlockchain]
+	};
+}
+
+router.get("/docs", asyncHandler(async (req, res, next) => {
 	res.locals.apiDocs = apiDocs;
 	res.locals.apiBaseUrl = apiDocs.baseUrl;
 	res.locals.route = req.query.route;
 
 	res.locals.categories = [];
+	let examples = {};
+	try {
+		examples = await getDocsExamples();
+
+	} catch (err) {
+		utils.logError("docs7f6d5s4", err);
+	}
+
 	apiDocs.routes.forEach(x => {
 		let category = x.category;
 
@@ -42,13 +54,16 @@ router.get("/docs", function(req, res, next) {
 			res.locals.categories.push({name:category, items:[]});
 		}
 
-		res.locals.categories.find(x => (x.name == category)).items.push(x);
+		res.locals.categories.find(x => (x.name == category)).items.push({
+			...x,
+			testUrl: x.testUrl && x.testUrl.replace(/\$[A-Z_]+/g, (name) => examples[name] || name)
+		});
 	});
 
 	res.render("api-docs");
 
 	next();
-});
+}));
 
 router.get("/changelog", function(req, res, next) {
 	res.locals.changelogHtml = markdown.render(global.apiChangelogMarkdown);
@@ -157,7 +172,6 @@ router.get("/block/header/:hashOrHeight", asyncHandler(async (req, res, next) =>
 
 router.get("/tx/:txid", asyncHandler(async (req, res, next) => {
 	let txid = utils.asHash(req.params.txid);
-	let promises = [];
 	let txInputLimit = (res.locals.crawlerBot) ? 3 : -1;
 
 	try {
@@ -165,37 +179,29 @@ router.get("/tx/:txid", asyncHandler(async (req, res, next) => {
 		let outJson = results.transactions[0];
 		let txInputs = results.txInputsByTransaction[txid] || {};
 		
-		let inputBtc = 0;
-		if (txInputs[0]) {
-			for (let key in txInputs) {
-				let item = txInputs[key];
-				inputBtc += item["value"] * global.coinConfig.baseCurrencyUnit.multiplier;
-				outJson.vin[key].scriptSig.address = item.scriptPubKey.address;
-				outJson.vin[key].scriptSig.type = item.scriptPubKey.type;
-				outJson.vin[key].value = item.value;
-			}
-		}
-		
-		let outputBtc = 0;
-		for (let key in outJson.vout) {	
-			let item = outJson.vout[key];			
-			outputBtc += item.value * global.coinConfig.baseCurrencyUnit.multiplier;
+		let inputValue = new Decimal(0);
+		for (let key in txInputs) {
+			let item = txInputs[key];
+			inputValue = inputValue.plus(item.value);
+			outJson.vin[key].scriptSig.address = utils.getVoutAddress(item);
+			outJson.vin[key].scriptSig.type = item.scriptPubKey.type;
+			outJson.vin[key].value = item.value;
 		}
 
-		outJson.fee = {
-			"amount": (inputBtc - outputBtc) / global.coinConfig.baseCurrencyUnit.multiplier,
-			"unit": "BTC"
-		};
+		// a transaction without inputs creates its coins and pays no fee
+		if (Object.keys(txInputs).length > 0) {
+			const outputValue = outJson.vout.reduce((sum, item) => sum.plus(item.value), new Decimal(0));
+
+			outJson.fee = {
+				"amount": inputValue.minus(outputValue).toNumber(),
+				"unit": coinConfig.ticker
+			};
+		}
 
 		if (outJson.confirmations == null) {
 			outJson.mempool = await coreApi.getMempoolTxDetails(txid, false);		
 		} 
 
-		if (global.specialTransactions && global.specialTransactions[txid]) {
-			let funInfo = global.specialTransactions[txid];
-			outJson.fun = funInfo;
-		}
-		
 		res.json(outJson);
 		
 	} catch(err) {
@@ -248,12 +254,10 @@ router.get("/blockchain/coins", asyncHandler(async (req, res, next) => {
 
 		let getblockchaininfo = await coreApi.getBlockchainInfo();
 		let estimatedSupply = utils.estimatedSupply(getblockchaininfo.blocks);
-		let lastCheckpoint = coinConfig.utxoSetCheckpointsByNetwork[global.activeBlockchain];
 
 		res.send({
 			supply: estimatedSupply.toString(),
-			type: "estimated",
-			lastCheckpointHeight: lastCheckpoint.height
+			type: "estimated"
 		})
 
 		next();
@@ -261,73 +265,95 @@ router.get("/blockchain/coins", asyncHandler(async (req, res, next) => {
 }));
 
 router.get("/blockchain/utxo-set", asyncHandler(async (req, res, next) => {
-	const utxoSetSummary = await coreApi.getUtxoSetSummary(true, true);
+	const utxoSetSummary = await coreApi.getUtxoSetSummary();
 	
 	res.json(utxoSetSummary);
 
 	next();
 }));
 
-router.get("/blockchain/next-halving", asyncHandler(async (req, res, next) => {
+router.get("/blockchain/next-reward-reduction", asyncHandler(async (req, res, next) => {
 	try {
 		const getblockchaininfo = await coreApi.getBlockchainInfo();
-
-		let promises = [];
-
-		res.locals.getblockchaininfo = getblockchaininfo;
-		res.locals.difficultyPeriod = parseInt(Math.floor(getblockchaininfo.blocks / coinConfig.difficultyAdjustmentBlockCount));
-
-		let blockHeights = [];
-		if (getblockchaininfo.blocks) {
-			for (let i = 0; i < 1; i++) {
-				blockHeights.push(getblockchaininfo.blocks - i);
-			}
-		} else if (global.activeBlockchain == "regtest") {
-			// hack: default regtest node returns getblockchaininfo.blocks=0, despite
-			// having a genesis block; hack this to display the genesis block
-			blockHeights.push(0);
-		}
-
-		promises.push(utils.timePromise("homepage.getBlockHeaderByHeight", async () => {
-			let h = coinConfig.difficultyAdjustmentBlockCount * res.locals.difficultyPeriod;
-			res.locals.difficultyPeriodFirstBlockHeader = await coreApi.getBlockHeaderByHeight(h);
-		}));
-
-		promises.push(utils.timePromise("homepage.getBlocksByHeight", async () => {
-			const latestBlocks = await coreApi.getBlocksByHeight(blockHeights);
-			
-			res.locals.latestBlocks = latestBlocks;
-		}));
-
-		await utils.awaitPromises(promises);
-
-
-		let nextHalvingData = utils.nextHalvingEstimates(res.locals.difficultyPeriodFirstBlockHeader, res.locals.latestBlocks[0]);
-
-		// timeAgo =  moment.duration(moment.utc(new Date()).diff(moment.utc(new Date())));
-		let timeAgo = moment.duration(moment.utc(nextHalvingData.nextHalvingDate).diff(moment.utc(new Date())));
-		let format = timeAgo.format();
-		let formatParts = format.split(",").map(x => x.trim());
-		formatParts = formatParts.map(x => { return x.startsWith("0 ") ? "" : x; }).filter(x => x.length > 0);
+		const rewardReduction = utils.nextRewardReductionEstimates(getblockchaininfo.blocks);
 
 		res.json({
-			nextHalvingIndex: nextHalvingData.nextHalvingIndex,
-			nextHalvingBlock: nextHalvingData.nextHalvingBlock,
-			nextHalvingSubsidy: coinConfig.blockRewardFunction(nextHalvingData.nextHalvingBlock, global.activeBlockchain),
-			blocksUntilNextHalving: nextHalvingData.blocksUntilNextHalving,
-			timeUntilNextHalving: formatParts.join(", "),
-			nextHalvingEstimatedDate: nextHalvingData.nextHalvingDate,
+			height: rewardReduction.reductionHeight,
+			blocksLeft: rewardReduction.blocksLeft,
+			estimatedDate: rewardReduction.estimatedDate,
+			currentReward: rewardReduction.currentReward,
+			nextReward: rewardReduction.nextReward
 		});
 
-		next();
+	} catch (e) {
+		utils.logError("013923hege3", e);
+
+		res.json({success:false});
+	}
+
+	next();
+}));
+
+
+
+
+
+
+
+/// MASTERNODES AND GOVERNANCE
+
+router.get("/masternodes", asyncHandler(async (req, res, next) => {
+	try {
+		res.json(await coreApi.getMasternodes());
 
 	} catch (e) {
-		utils.logError("013923hege3", e)
-		
-		res.json({success:false});
+		utils.logError("api8d7f6g5h", e);
 
-		next();
+		res.json({success:false});
 	}
+
+	next();
+}));
+
+router.get("/masternodes/count", asyncHandler(async (req, res, next) => {
+	try {
+		res.json(await coreApi.getMasternodeCount());
+
+	} catch (e) {
+		utils.logError("api1q2w3e4r", e);
+
+		res.json({success:false});
+	}
+
+	next();
+}));
+
+router.get("/masternode/:proTxHash", asyncHandler(async (req, res, next) => {
+	try {
+		const masternode = await coreApi.getMasternode(utils.asHash(req.params.proTxHash));
+
+		res.json(masternode || {success:false, error:"Not found"});
+
+	} catch (e) {
+		utils.logError("api5t6y7u8i", e);
+
+		res.json({success:false});
+	}
+
+	next();
+}));
+
+router.get("/governance", asyncHandler(async (req, res, next) => {
+	try {
+		res.json(await coreApi.getGovernanceSummary());
+
+	} catch (e) {
+		utils.logError("api9o0p1a2s", e);
+
+		res.json({success:false});
+	}
+
+	next();
 }));
 
 
@@ -338,31 +364,9 @@ router.get("/blockchain/next-halving", asyncHandler(async (req, res, next) => {
 
 /// ADDRESSES
 
-// encountered huge volume of traffic requesting the balance for top address
-// here, from many different ips, the below page leads me to believe the addresses
-// are associated with malware and the public instance API is being abused to 
-// aid the malware - block the requests
-// ref: https://pberba.github.io/crypto/2024/09/14/malicious-browser-extension-genesis-market/
-const blacklistedAddresses = [
-	"bc1q4fkjqusxsgqzylcagra800cxljal82k6y3ejay",
-	"bc1qvmvz53hdauzxuhs7dkm775tlqtd9vpk8ux7mqj",
-	"bc1qtms60m4fxhp5v229kfxwd3xruu48c4a0tqwafu",
-	"bc1qvkvzfla6wrem2uf4ejkuja8yp3c6f3xf72kyc9",
-	"bc1qnxwt7sr3rqatd6efjyym3nsgxhslyzeqndhjpn"
-];
-
 router.get("/address/:address", asyncHandler(async (req, res, next) => {
 	try {
 		const address = utils.asAddress(req.params.address);
-
-		if (blacklistedAddresses.includes(address)) {
-			debugLog(`Blocking request: ip=${req.ip}, req=${req.originalUrl}`)
-			res.status(418).json({
-				message: "Teapot",
-			});
-
-			return;
-		}
 
 		const { perfId, perfResults } = utils.perfLogNewItem({action:"api.address"});
 		res.locals.perfId = perfId;
@@ -371,9 +375,6 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 		let offset = 0;
 		let sort = "desc";
 
-		res.locals.maxTxOutputDisplayCount = config.site.addressPage.txOutputMaxDefaultDisplay;
-
-		
 		if (req.query.limit) {
 			limit = parseInt(req.query.limit);
 		}
@@ -387,54 +388,8 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 		}
 
 
-		const transactions = [];
-		const addressApiSupport = addressApi.getCurrentAddressApiFeatureSupport();
-		
-		const result = {};
-
-		let addressEncoding = "unknown";
-
-		let base58Error = null;
-		let bech32Error = null;
-		let bech32mError = null;
-
-		if (address.match(/^[132mn].*$/)) {
-			try {
-				let base58Data = bitcoinjs.address.fromBase58Check(address);
-				result.base58 = {hash:base58Data.hash.toString("hex"), version:base58Data.version};
-
-				addressEncoding = "base58";
-
-			} catch (err) {
-				utils.logError("api.AddressParseError-001", err);
-			}
-		}
-
-		if (addressEncoding == "unknown") {
-			try {
-				let bech32Data = bitcoinjs.address.fromBech32(address);
-				result.bech32 = {data:bech32Data.data.toString("hex"), version:bech32Data.version};
-
-				addressEncoding = "bech32";
-
-			} catch (err) {
-				utils.logError("api.AddressParseError-002", err);
-			}
-		}
-
-		if (addressEncoding == "unknown") {
-			try {
-				let bech32mData = bech32m.decode(address);
-				result.bech32m = {words:Buffer.from(bech32mData.words).toString("hex"), version:bech32mData.version};
-
-				addressEncoding = "bech32m";
-
-			} catch (err) {
-				utils.logError("api.AddressParseError-003", err);
-			}
-		}
-
-		if (addressEncoding == "unknown") {
+		const addressObj = utils.tryParseAddress(address);
+		if (!addressObj) {
 			res.json({success:false, error:"Invalid address"});
 
 			next();
@@ -442,22 +397,19 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 			return;
 		}
 
-		result.encoding = addressEncoding;
-
-		result.notes = [];
-		if (global.specialAddresses[address] && global.specialAddresses[address].type == "fun") {
-			let funInfo = global.specialAddresses[address].addressInfo;
-
-			notes.push(funInfo);
-		}
+		const result = {
+			type: addressObj.type,
+			base58: {hash:addressObj.hash, version:addressObj.version},
+			notes: []
+		};
 
 		if (global.miningPoolsConfigs) {
 			for (let i = 0; i < global.miningPoolsConfigs.length; i++) {
 				if (global.miningPoolsConfigs[i].payout_addresses[address]) {
-					let note = global.miningPoolsConfigs[i].payout_addresses[address];
-					note.type = "payout address for miner";
-
-					result.notes.push(note);
+					result.notes.push({
+						...global.miningPoolsConfigs[i].payout_addresses[address],
+						type: "payout address for miner"
+					});
 
 					break;
 				}
@@ -473,31 +425,19 @@ router.get("/address/:address", asyncHandler(async (req, res, next) => {
 		const validateaddressResult = await coreApi.getAddress(address);
 		result.validateaddress = validateaddressResult;
 
-		const promises = [];
+		const addressDetailsResult = await utils.timePromise("address.getAddressDetails", async () => {
+			return await addressApi.getAddressDetails(address, sort, limit, offset);
+		}, perfResults);
 
-		let addrScripthash = hexEnc.stringify(sha256(hexEnc.parse(validateaddressResult.scriptPubKey)));
-		addrScripthash = addrScripthash.match(/.{2}/g).reverse().join("");
+		result.txHistory = {
+			...addressDetailsResult.addressDetails,
+			request: {limit:limit, offset:offset, sort:sort}
+		};
 
-		result.electrumScripthash = addrScripthash;
+		if (addressDetailsResult.errors) {
+			result.txHistory.errors = addressDetailsResult.errors;
+		}
 
-		promises.push(utils.timePromise("address.getAddressDetails", async () => {
-			const addressDetailsResult = await addressApi.getAddressDetails(address, validateaddressResult.scriptPubKey, sort, limit, offset);
-
-			let addressDetails = addressDetailsResult.addressDetails;
-
-			result.txHistory = addressDetails;
-			result.txHistory.request = {};
-			result.txHistory.request.limit = limit;
-			result.txHistory.request.offset = offset;
-			result.txHistory.request.sort = sort;
-
-			if (addressDetailsResult.errors && addressDetailsResult.errors.length > 0) {
-				result.txHistory.errors = addressDetailsResult.errors;
-			}
-		}, perfResults));
-
-		await utils.awaitPromises(promises);
-		
 		res.json(result);
 
 		next();
@@ -541,12 +481,13 @@ router.get("/xyzpub/:extendedPubkey", asyncHandler(async (req, res, next) => {
 		}
 
 		
-		let relatedKeys = [];
+		if (!xyzpubApi.isExtendedPubkey(extendedPubkey)) {
+			res.json({success:false, error:"Invalid extended public key"});
 
-		let outputType = "Unknown";
-		let outputTypeDesc = null;
-		let bip32Path = "Unknown";
+			next();
 
+			return;
+		}
 
 		const keyDetails = xyzpubApi.getKeyDetails(extendedPubkey);
 		keyDetails.receiveAddresses = xyzpubApi.getXpubAddresses(extendedPubkey, 0, limit, offset);
@@ -558,7 +499,9 @@ router.get("/xyzpub/:extendedPubkey", asyncHandler(async (req, res, next) => {
 		next();
 
 	} catch (err) {
-		res.locals.pageErrors.push(utils.logError("0923tygdusde", err));
+		utils.logError("0923tygdusde", err);
+
+		res.json({success:false});
 
 		next();
 	}
@@ -731,56 +674,6 @@ router.get("/mining/hashrate", asyncHandler(async (req, res, next) => {
 	}
 }));
 
-router.get("/mining/diff-adj-estimate", asyncHandler(async (req, res, next) => {
-	const { perfId, perfResults } = utils.perfLogNewItem({action:"api.diff-adj-estimate"});
-	res.locals.perfId = perfId;
-
-	let promises = [];
-	const getblockchaininfo = await utils.timePromise("api_diffAdjEst_getBlockchainInfo", coreApi.getBlockchainInfo);
-	let currentBlock;
-	let difficultyPeriod = parseInt(Math.floor(getblockchaininfo.blocks / coinConfig.difficultyAdjustmentBlockCount));
-	let difficultyPeriodFirstBlockHeader;
-	
-	promises.push(utils.timePromise("api.diff-adj-est.getBlockHeaderByHeight", async () => {
-		currentBlock = await coreApi.getBlockHeaderByHeight(getblockchaininfo.blocks);
-	}, perfResults));
-	
-	promises.push(utils.timePromise("api.diff-adj-est.getBlockHeaderByHeight2", async () => {
-		let h = coinConfig.difficultyAdjustmentBlockCount * difficultyPeriod;
-		difficultyPeriodFirstBlockHeader = await coreApi.getBlockHeaderByHeight(h);
-	}, perfResults));
-
-	await utils.awaitPromises(promises);
-	
-	let firstBlockHeader = difficultyPeriodFirstBlockHeader;
-	let heightDiff = currentBlock.height - firstBlockHeader.height;
-	let blockCount = heightDiff + 1;
-	let timeDiff = currentBlock.mediantime - firstBlockHeader.mediantime;
-	let timePerBlock = timeDiff / heightDiff;
-	let dt = new Date().getTime() / 1000 - firstBlockHeader.time;
-	let predictedBlockCount = dt / coinConfig.targetBlockTimeSeconds;
-	let timePerBlock2 = dt / heightDiff;
-
-	let blockRatioPercent = new Decimal(blockCount / predictedBlockCount).times(100);
-	if (blockRatioPercent > 400) {
-		blockRatioPercent = new Decimal(400);
-	}
-	if (blockRatioPercent < 25) {
-		blockRatioPercent = new Decimal(25);
-	}
-	
-	let diffAdjPercent = 0;
-	if (predictedBlockCount > blockCount) {
-		diffAdjPercent = new Decimal(100).minus(blockRatioPercent).times(-1);
-		//diffAdjPercent = diffAdjPercent * -1;
-
-	} else {
-		diffAdjPercent = blockRatioPercent.minus(new Decimal(100));
-	}
-	
-	res.send(diffAdjPercent.toFixed(2).toString());
-}));
-
 router.get("/mining/next-block", asyncHandler(async (req, res, next) => {
 	const promises = [];
 
@@ -876,7 +769,7 @@ router.get("/mining/miner-summary", asyncHandler(async (req, res, next) => {
 			let days = parseInt(match[1]);
 			let getblockchaininfo = await coreApi.getBlockchainInfo();
 
-			startHeight = getblockchaininfo.blocks - 144 * days;
+			startHeight = getblockchaininfo.blocks - coinConfig.blocksPerDay * days;
 			endHeight = getblockchaininfo.blocks;
 		}
 	} else if (req.query.startHeight && req.query.endHeight) {
@@ -901,6 +794,14 @@ router.get("/mining/miner-summary", asyncHandler(async (req, res, next) => {
 
 /// MEMPOOL
 
+router.get("/mempool/count", asyncHandler(async (req, res, next) => {
+	const mempoolInfo = await coreApi.getMempoolInfo();
+
+	res.json(mempoolInfo.size);
+
+	next();
+}));
+
 router.get("/mempool/summary", function(req, res, next) {
 	coreApi.getMempoolInfo().then(function(info){
 		res.json(info);
@@ -908,7 +809,8 @@ router.get("/mempool/summary", function(req, res, next) {
 });
 
 router.get("/mempool/fees", asyncHandler(async (req, res, next) => {
-	let feeConfTargets = [1, 3, 6, 144];	
+	// next block, 30 minutes, 1 hour, 1 day
+	let feeConfTargets = [1, 12, 24, 576];
 	let rawSmartFeeEstimates = await coreApi.getSmartFeeEstimates("CONSERVATIVE", feeConfTargets);
 	let smartFeeEstimates = {};
 	
@@ -923,17 +825,21 @@ router.get("/mempool/fees", asyncHandler(async (req, res, next) => {
 		
 	let results = {
 		"nextBlock":{"smart":smartFeeEstimates[1]},
-		"30min":smartFeeEstimates[3],
-		"60min":smartFeeEstimates[6],
-		"1day":smartFeeEstimates[144]
+		"30min":smartFeeEstimates[12],
+		"60min":smartFeeEstimates[24],
+		"1day":smartFeeEstimates[576]
 	};
 
-	let nextBlockEstimate = await coreApi.getNextBlockEstimate();
-	if (nextBlockEstimate != undefined && nextBlockEstimate.minFeeRate != undefined) {
-		//console.log("nextBlockEstimate: " + JSON.stringify(nextBlockEstimate));
-		results.nextBlock.min = parseInt(nextBlockEstimate.minFeeRate);
-		results.nextBlock.max = parseInt(nextBlockEstimate.maxFeeRate);
-		results.nextBlock.median = parseInt(nextBlockEstimate.medianFeeRate);
+	try {
+		const nextBlockEstimate = await coreApi.getNextBlockEstimate();
+		if (nextBlockEstimate.minFeeRate != null) {
+			results.nextBlock.min = parseInt(nextBlockEstimate.minFeeRate);
+			results.nextBlock.max = parseInt(nextBlockEstimate.maxFeeRate);
+			results.nextBlock.median = parseInt(nextBlockEstimate.medianFeeRate);
+		}
+	} catch (err) {
+		// the node gives no template while it is still syncing, or without peers
+		utils.logError("fee3e4r5t6y", err);
 	}
 
 	res.json(results);
@@ -947,198 +853,47 @@ router.get("/mempool/fees", asyncHandler(async (req, res, next) => {
 
 /// PRICE
 
-const supportedCurrencies = ["usd", "eur", "gbp", "xau"];
+const noRatesError = {
+	success: false,
+	error: "There are no exchange rates. Requests for them are disabled by default; to enable them, BTCEXP_NO_RATES must be set to 'false' in the server configuration, and BTCEXP_PRIVACY_MODE must not be set to 'true'."
+};
 
-router.get("/price/sats", function(req, res, next) {
-	let result = {};
-	let amount = 1.0;
+router.get("/price", function(req, res, next) {
+	if (global.exchangeRates) {
+		const result = {};
+		for (const currency of Object.keys(global.exchangeRates)) {
+			const formatData = utils.formatExchangedCurrency(1, currency);
 
-	if (!global.exchangeRates) {
-		result.success = false;
-		result.error = "You have exchange-rate requests disabled (this is the default state; in your server configuration, you must set BTCEXP_NO_RATES to 'false', and ensure that BTCEXP_PRIVACY_MODE is also still its default value of 'false')"
-	}
-
-	supportedCurrencies.forEach(currency => {
-		if (global.exchangeRates != null && global.exchangeRates[currency] != null) {
-			let satsRateData = utils.satoshisPerUnitOfLocalCurrency(currency);
-			result[currency] = satsRateData.amtRaw;
-
-		} else if (currency == "xau" && global.exchangeRates != null && global.goldExchangeRates != null) {
-			let dec = new Decimal(amount);
-			dec = dec.times(global.exchangeRates.usd).dividedBy(global.goldExchangeRates.usd);
-			let satCurrencyType = global.currencyTypes["sat"];
-			let one = new Decimal(1);
-			dec = one.dividedBy(dec);
-			dec = dec.times(satCurrencyType.multiplier);
-			
-			result[currency] = dec.toFixed(0);
+			result[currency] = (req.query.format == "true" ? formatData.val : formatData.valRaw);
 		}
-	});
-	
-	res.json(result);
-
-	next();
-});
-
-router.get("/price/marketcap", function(req, res, next) {
-	let result = 0;
-
-	if (!global.exchangeRates) {
-		result.success = false;
-		result.error = "You have exchange-rate requests disabled (this is the default state; in your server configuration, you must set BTCEXP_NO_RATES to 'false', and ensure that BTCEXP_PRIVACY_MODE is also still its default value of 'false')"
-	}
-	
-	coreApi.getBlockchainInfo().then(function(getblockchaininfo){
-		let estimatedSupply = utils.estimatedSupply(getblockchaininfo.blocks);
-		let price = 0;
-
-		let amount = 1.0;
-		let result = {};
-
-		supportedCurrencies.forEach(currency => {
-			if (global.exchangeRates != null && global.exchangeRates[currency] != null) {
-				let formatData = utils.formatExchangedCurrency(amount, currency);
-				price = parseFloat(formatData.valRaw).toFixed(2);
-
-			} else if (currency == "xau" && global.exchangeRates != null && global.goldExchangeRates != null) {
-				let dec = new Decimal(amount);
-				dec = dec.times(global.exchangeRates.usd).dividedBy(global.goldExchangeRates.usd);
-				let exchangedAmt = parseFloat(Math.round(dec * 100) / 100).toFixed(2);
-				price = exchangedAmt;
-			}
-		
-			result[currency] = estimatedSupply * price;
-		});
 
 		res.json(result);
 
-		next();
+	} else {
+		res.json(noRatesError);
+	}
 
-	}).catch(next);
+	next();
 });
 
-router.get("/price", function(req, res, next) {
-	let amount = 1.0;
-	let result = {};
-	let format = (req.query.format == "true");
+router.get("/price/marketcap", asyncHandler(async (req, res, next) => {
+	if (global.exchangeRates) {
+		const getblockchaininfo = await coreApi.getBlockchainInfo();
+		const supply = new Decimal(utils.estimatedSupply(getblockchaininfo.blocks));
 
-	if (!global.exchangeRates) {
-		result.success = false;
-		result.error = "You have exchange-rate requests disabled (this is the default state; in your server configuration, you must set BTCEXP_NO_RATES to 'false', and ensure that BTCEXP_PRIVACY_MODE is also still its default value of 'false')"
-	}
-	
-	supportedCurrencies.forEach(currency => {
-		if (global.exchangeRates != null && global.exchangeRates[currency] != null) {
-			let formatData = utils.formatExchangedCurrency(amount, currency);
-
-			if (format) {
-				result[currency] = formatData.val;
-
-			} else {
-				result[currency] = formatData.valRaw;
-			}
-		} else if (currency == "xau" && global.exchangeRates != null && global.goldExchangeRates != null) {
-			let dec = new Decimal(amount);
-			dec = dec.times(global.exchangeRates.usd).dividedBy(global.goldExchangeRates.usd);
-			let exchangedAmt = parseFloat(Math.round(dec * 100) / 100).toFixed(2);
-			result[currency] = utils.addThousandsSeparators(exchangedAmt);
+		const result = {};
+		for (const [currency, rate] of Object.entries(global.exchangeRates)) {
+			result[currency] = supply.times(rate).toDP(2).toNumber();
 		}
-	});
-	
-	
-	res.json(result);
 
-	next();
-});
-
-
-
-
-/// FUN
-
-router.get("/quotes/random", function(req, res, next) {
-	let index = utils.randomInt(0, btcQuotes.items.length);
-
-	let quote = null;
-	let done = false;
-
-	while (!done) {
-		let quoteIndex = utils.randomInt(0, btcQuotes.items.length);
-		quote = btcQuotes.items[quoteIndex];
-
-		done = !utils.objHasProperty(quote, "duplicateIndex");
-	}
-	
-	res.json(quote);
-
-	next();
-});
-
-router.get("/quotes/all", function(req, res, next) {
-	res.json(btcQuotes.items);
-
-	next();
-});
-
-router.get("/quotes/:quoteIndex", function(req, res, next) {
-	if (!req.params.quoteIndex.match(/\d+/)) {
-		return;
-	}
-
-	let index = parseInt(req.params.quoteIndex);
-	
-	res.json(btcQuotes.items[index]);
-
-	next();
-});
-
-router.get("/holidays/all", function(req, res, next) {
-	res.json(global.btcHolidays.sortedItems);
-
-	next();
-});
-
-router.get("/holidays/today", function(req, res, next) {
-	let momentObj = moment.utc(new Date());
-	if (req.query.tzOffset) {
-		momentObj = momentObj.add(parseInt(req.query.tzOffset), "hours")
-	}
-
-	let day = momentObj.format("MM-DD");
-	if (global.btcHolidays.byDay[day]) {
-		res.json({day: day, holidays: global.btcHolidays.byDay[day]});
+		res.json(result);
 
 	} else {
-		res.json({day: day, holidays: []});
+		res.json(noRatesError);
 	}
 
 	next();
-});
-
-router.get("/holidays/:day", function(req, res, next) {
-	if (!req.params.day.match(/^(\d{4}-)?\d{2}-\d{2}$/)) {
-		return;
-	}
-
-	let day = req.params.day;
-
-	if (req.params.day.match(/^\d{4}-\d{2}-\d{2}$/)) {
-		// strip off year
-		day = day.substring(5);
-
-	} else if (req.params.day.match(/^\d{2}-\d{2}$/)) {
-		// already correct format
-	}
-	
-	if (global.btcHolidays.byDay[day]) {
-		res.json({day: day, holidays: global.btcHolidays.byDay[day]});
-
-	} else {
-		res.json({day: day, holidays: []});
-	}
-
-	next();
-});
+}));
 
 
 module.exports = router;
