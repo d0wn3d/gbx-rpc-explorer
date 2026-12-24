@@ -13,17 +13,17 @@ A clear and concise description of what the bug is.
 
 **Environment (please complete the following information):**
 
- - Bitcoin Core / Node Version [e.g. 0.16.3]
- - NodeJS Version [e.g. 9.x]
+ - GoByte Core Version [e.g. 0.16.2.2]
+ - NodeJS Version [e.g. 22.x]
  - Browser [e.g. chrome, safari]
  - Code Version / Commit [e.g. ab6cde8]
- - Installation Method [e.g. "npm" or "source code"]
+ - Installation Method [e.g. "Docker" or "source code"]
  
 **Configuration file content**
 
 Please include the content from the following files. **BE SURE TO MODIFY YOUR CREDENTIALS BEFORE SUBMITTING!!!**
- - bitcoin.conf
- - Your btc-rpc-explorer environment configuration (either `$WORKING_DIR/.env` or `~/.config/btc-rpc-explorer.env`)
+ - gobyte.conf
+ - Your gbx-rpc-explorer environment configuration (either `$WORKING_DIR/.env` or `~/.config/gbx-rpc-explorer.env`)
 
 **To Reproduce**
 

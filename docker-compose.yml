@@ -1,26 +1,16 @@
-networks:
-  default:
-    driver: bridge
-
 services:
   explorer:
-    container_name: btc-rpc-explorer
-    #define $UID, $GID in .env file the user to run docker and write in data folder
-    #user: "1000:1000"
-    environment:
-      BTCEXP_HOST: 0.0.0.0
-      BTCEXP_BITCOIND_URI: $BTCEXP_BITCOIND_URI
-      BTCEXP_ADDRESS_API: $BTCEXP_ADDRESS_API
-      BTCEXP_ELECTRUM_SERVERS: $BTCEXP_ELECTRUM_SERVERS
-      BTCEXP_SLOW_DEVICE_MODE: false
-      #More information mode, including Bitcoin exchange rates
-      #More privacy mode, no external queries
-      # BTCEXP_PRIVACY_MODE: true
-      # BTCEXP_NO_RATES: true
-      # BTCEXP_UI_THEME: dark
+    container_name: gbx-rpc-explorer
     build:
       context: ./
-    image: btc-rpc-explorer:latest
-    #restart: "no"
+    image: gbx-rpc-explorer:latest
+    environment:
+      BTCEXP_HOST: 0.0.0.0
+      # for example gobyte://user:password@node-address:12454, set in .env or in the environment
+      BTCEXP_BITCOIND_URI: $BTCEXP_BITCOIND_URI
+      BTCEXP_SLOW_DEVICE_MODE: "false"
+      # for a site that others can reach, see README.md
+      # BTCEXP_DEMO: "true"
+      # BTCEXP_SECURE_SITE: "true"
     ports:
-      - "3002:3002"
+      - "127.0.0.1:3002:3002"

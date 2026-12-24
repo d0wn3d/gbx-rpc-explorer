@@ -1,11 +1,14 @@
-FROM node:20 as builder
+FROM node:22-alpine
 WORKDIR /workspace
-COPY . .
-RUN npm install
 
-FROM node:20-alpine
-WORKDIR /workspace
-COPY --from=builder /workspace .
-RUN apk --update add git
-CMD npm start
+# git lets the explorer show which commit it runs
+RUN apk add --no-cache git
+
+COPY package.json npm-shrinkwrap.json ./
+RUN npm ci --omit=dev
+COPY . .
+
+USER node
+ENV BTCEXP_FILESYSTEM_CACHE_DIR=/tmp/gbx-rpc-explorer
 EXPOSE 3002
+CMD ["node", "bin/www"]
